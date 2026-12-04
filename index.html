@@ -577,18 +577,26 @@ function slotBlocked(f,sl){
   return f.blocked.some(function(b){ return inPoly([b.lng,b.lat],poly); });
 }
 function chosen(){
-  var order=faces.slice().sort(function(a,b){ return factor(b)-factor(a); }), all=[];
+  var order=faces.slice().sort(function(a,b){ return factor(b)-factor(a); }), all=[], capTot=0;
   order.forEach(function(f){
     if(f.off) return;
-    var free=[]; f.slots.forEach(function(sl,i){ if(!slotBlocked(f,sl)) free.push({f:f,i:i,c:sl.centre}); });
+    var free=[]; f.slots.forEach(function(sl,i){ if(!slotBlocked(f,sl)) free.push({f:f,i:i,c:sl.centre}); }); capTot+=free.length;
     if(mode!=='max' && free.length){ // keep a package's panels together, centred on the free space
-      var mr=0, ma=0; free.forEach(function(s){ var sl=f.slots[s.i]; mr+=sl.row; ma+=sl.along; }); mr/=free.length; ma/=free.length;
-      free.forEach(function(s){ var sl=f.slots[s.i]; s.d=Math.abs(sl.row-mr)*1000+Math.abs(sl.along-ma); }); // whole rows first, each row centred
-      free.sort(function(a,b){ return a.d-b.d; });
+      // a package sits as one block: as few rows as it needs, the panels split evenly between them and centred on one line
+      var need=PKG[mode].n-all.length; if(need<=0) return;
+      var RW={}; free.forEach(function(s){ var r=f.slots[s.i].row; (RW[r]=RW[r]||[]).push(s); });
+      var rk=Object.keys(RW).map(Number), mr=0; free.forEach(function(s){ mr+=f.slots[s.i].row; }); mr/=free.length;
+      rk.sort(function(u,v){ return (RW[v].length-RW[u].length) || (Math.abs(u-mr)-Math.abs(v-mr)); });
+      var pick=[], tot=0; for(var t=0;t<rk.length && tot<need;t++){ pick.push(rk[t]); tot+=RW[rk[t]].length; }
+      var ctr=0; pick.forEach(function(r){ var a=RW[r].map(function(s){ return f.slots[s.i].along; }); ctr+=(Math.min.apply(null,a)+Math.max.apply(null,a))/2; }); ctr/=pick.length;
+      var left=Math.min(need,tot), want={}; pick.forEach(function(r){ want[r]=0; });
+      while(left>0){ var moved=false; pick.forEach(function(r){ if(left>0 && want[r]<RW[r].length){ want[r]++; left--; moved=true; } }); if(!moved) break; }
+      var outS=[]; pick.forEach(function(r){ RW[r].sort(function(u,v){ return Math.abs(f.slots[u.i].along-ctr)-Math.abs(f.slots[v.i].along-ctr); }); outS=outS.concat(RW[r].slice(0,want[r])); });
+      free=outS;
     }
     all=all.concat(free);
   });
-  var cap=all.length, sel= mode==='max' ? all : all.slice(0,PKG[mode].n);
+  var cap=capTot, sel= mode==='max' ? all : all.slice(0,PKG[mode].n);
   return { cap:cap, sel:sel };
 }
 
