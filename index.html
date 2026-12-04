@@ -401,7 +401,7 @@ var lkey=B.getAttribute('data-linz-key')||''; if(lkey.indexOf('{{')>-1) lkey='';
 // Clear space kept to the roof edges (planning allowance, the installer confirms on site):
 //   eaves 400 mm (the LiDAR/photo outline includes the gutter), barge/gable edge 400 mm, ridge, hips and valleys 300 mm.
 var orientAll=null; // null = best fit per face, else 'portrait' or 'landscape' for every face
-var CFG={ pw:1.134, ph:1.762, watts:440, gap:0.02, setback:0.3, clr:{eave:0.4, barge:0.4, line:0.3, edge:0.4}, yLo:1150, yHi:1350 };
+var CFG={ maxRows:2, pw:1.134, ph:1.762, watts:440, gap:0.02, setback:0.3, clr:{eave:0.4, barge:0.4, line:0.3, edge:0.4}, yLo:1150, yHi:1350 };
 var PKG={
   p616:{n:14,kw:'6.16',inv:'6 kW hybrid inverter',price:num(B.getAttribute('data-p-family')),name:'6.16 kW solar + 10.24 kWh battery'},
   p880:{n:20,kw:'8.80',inv:'8 kW hybrid inverter',price:num(B.getAttribute('data-p-highuse')),name:'8.80 kW solar + 10.24 kWh battery'}
@@ -518,6 +518,13 @@ function packAt(f,al,orient,rot){
       for(var x=ox; x+w<=maxX-sb+1e-9; x+=w+gx){ var run=[], top=[];
         for(var y=oy; y+h<=maxY-sb+1e-9; y+=h+gy){ if(clear(x,y,x+w,y+h)) run.push([x,y]); else { if(run.length>top.length) top=run; run=[]; } }
         if(run.length>top.length) top=run; list=list.concat(top); } }
+    if(CFG.maxRows){ // at most two rows per face, like most home installs: keep the two touching rows with the most panels
+      var RK={}; list.forEach(function(q){ var k=Math.round((slopeAlongY?q[1]-oy:q[0]-ox)/(slopeAlongY?h+gy:w+gx)); (RK[k]=RK[k]||[]).push(q); });
+      var ks=Object.keys(RK).map(Number).sort(function(u,v){ return u-v; }), keep=null, kn=-1, kd=1e9, km=(ks[0]+ks[ks.length-1])/2;
+      for(var t=0;t<ks.length;t++){ var grp=[ks[t]]; for(var u=1;u<CFG.maxRows;u++) if(RK[ks[t]+u]) grp.push(ks[t]+u); else break;
+        var cnt=0; grp.forEach(function(k){ cnt+=RK[k].length; }); var dd=Math.abs(ks[t]+(grp.length-1)/2-km);
+        if(cnt>kn || (cnt===kn && dd<kd)){ keep=grp; kn=cnt; kd=dd; } }
+      if(keep){ list=[]; keep.forEach(function(k){ list=list.concat(RK[k]); }); } }
     var off=1e9; if(list.length){ var x0=1e9,x1=-1e9,y0=1e9,y1=-1e9; list.forEach(function(q){ x0=Math.min(x0,q[0]); x1=Math.max(x1,q[0]+w); y0=Math.min(y0,q[1]); y1=Math.max(y1,q[1]+h); }); off=Math.hypot((x0+x1)/2-mx,(y0+y1)/2-my); }
     if(list.length>best.length || (list.length===best.length && list.length && off<bestOff)){ best=list; bestOff=off; bestO=[ox,oy]; }
   }
