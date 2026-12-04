@@ -578,6 +578,10 @@ function slotBlocked(f,sl){
 }
 function chosen(){
   var order=faces.slice().sort(function(a,b){ return factor(b)-factor(a); }), all=[], capTot=0;
+  if(mode!=='max'){ // one array on one face beats two part-arrays: if a nearly-as-sunny face holds the whole package, use it first
+    var on=order.filter(function(f){ return !f.off; }), top=on.length?factor(on[0]):0;
+    var one=on.filter(function(f){ return factor(f)>=top-0.05 && f.slots.filter(function(sl){ return !slotBlocked(f,sl); }).length>=PKG[mode].n; })[0];
+    if(one) order=[one].concat(order.filter(function(f){ return f!==one; })); }
   order.forEach(function(f){
     if(f.off) return;
     var free=[]; f.slots.forEach(function(sl,i){ if(!slotBlocked(f,sl)) free.push({f:f,i:i,c:sl.centre}); }); capTot+=free.length;
@@ -587,7 +591,8 @@ function chosen(){
       var RW={}; free.forEach(function(s){ var r=f.slots[s.i].row; (RW[r]=RW[r]||[]).push(s); });
       var rk=Object.keys(RW).map(Number), mr=0; free.forEach(function(s){ mr+=f.slots[s.i].row; }); mr/=free.length;
       rk.sort(function(u,v){ return (RW[v].length-RW[u].length) || (Math.abs(u-mr)-Math.abs(v-mr)); });
-      var pick=[], tot=0; for(var t=0;t<rk.length && tot<need;t++){ pick.push(rk[t]); tot+=RW[rk[t]].length; }
+      var pick=[], tot=0; for(var t=0;t<rk.length && t<need;t++){ pick.push(rk[t]); tot+=RW[rk[t]].length; } // use both rows, so a part-filled face is 2 short rows, not 1 long one
+      pick.sort(function(u,v){ return u-v; });
       var ctr=0; pick.forEach(function(r){ var a=RW[r].map(function(s){ return f.slots[s.i].along; }); ctr+=(Math.min.apply(null,a)+Math.max.apply(null,a))/2; }); ctr/=pick.length;
       var left=Math.min(need,tot), want={}; pick.forEach(function(r){ want[r]=0; });
       while(left>0){ var moved=false; pick.forEach(function(r){ if(left>0 && want[r]<RW[r].length){ want[r]++; left--; moved=true; } }); if(!moved) break; }
