@@ -508,20 +508,16 @@ function packAt(f,al,orient,rot){
   var mx=(minX+maxX)/2, my=(minY+maxY)/2, best=[], bestOff=1e9, bestO=[0,0];
   // One straight grid per face, like a real array: rows parallel to the gutter and columns lined up.
   // Try 8 x 8 grid offsets and keep the one that fits the most panels (ties: the most central block).
-  if(f.fillAll){ // fill every space: rows stay parallel to the gutter, but each row slides on its own to fit the most panels (hip ends, L shapes)
-    for(var j=0;j<8;j++){ var oy=minY+sb+j*(h+gy)/8, list=[];
-      for(var y=oy; y+h<=maxY-sb+1e-9; y+=h+gy){ var rb=[], rOff=1e9;
-        for(var i=0;i<8;i++){ var row=[], ox=minX+sb+i*(w+gx)/8;
-          for(var x=ox; x+w<=maxX-sb+1e-9; x+=w+gx){ if(clear(x,y,x+w,y+h)) row.push([x,y]); }
-          var ro=row.length?Math.abs((row[0][0]+row[row.length-1][0]+w)/2-mx):1e9;
-          if(row.length>rb.length || (row.length===rb.length && row.length && ro<rOff)){ rb=row; rOff=ro; } }
-        list=list.concat(rb); }
-      var off=1e9; if(list.length){ var x0=1e9,x1=-1e9,y0=1e9,y1=-1e9; list.forEach(function(q){ x0=Math.min(x0,q[0]); x1=Math.max(x1,q[0]+w); y0=Math.min(y0,q[1]); y1=Math.max(y1,q[1]+h); }); off=Math.hypot((x0+x1)/2-mx,(y0+y1)/2-my); }
-      if(list.length>best.length || (list.length===best.length && list.length && off<bestOff)){ best=list; bestOff=off; } }
-  } else
   for(var j=0;j<8;j++) for(var i=0;i<8;i++){
     var list=[], oy=minY+sb+j*(h+gy)/8, ox=minX+sb+i*(w+gx)/8;
-    for(var y=oy; y+h<=maxY-sb+1e-9; y+=h+gy) for(var x=ox; x+w<=maxX-sb+1e-9; x+=w+gx){ if(clear(x,y,x+w,y+h)) list.push([x,y]); }
+    // one column grid for the whole face; along each row keep the longest unbroken run, so arrays step neatly at hips
+    for(var y=oy; y+h<=maxY-sb+1e-9; y+=h+gy){ var run=[], top=[];
+      for(var x=ox; x+w<=maxX-sb+1e-9; x+=w+gx){ if(clear(x,y,x+w,y+h)) run.push([x,y]); else { if(run.length>top.length) top=run; run=[]; } }
+      if(run.length>top.length) top=run; if(slopeAlongY) list=list.concat(top); else run.length=0; }
+    if(!slopeAlongY){ list=[]; // rows run up the slope in this frame: rows are columns of x
+      for(var x=ox; x+w<=maxX-sb+1e-9; x+=w+gx){ var run=[], top=[];
+        for(var y=oy; y+h<=maxY-sb+1e-9; y+=h+gy){ if(clear(x,y,x+w,y+h)) run.push([x,y]); else { if(run.length>top.length) top=run; run=[]; } }
+        if(run.length>top.length) top=run; list=list.concat(top); } }
     var off=1e9; if(list.length){ var x0=1e9,x1=-1e9,y0=1e9,y1=-1e9; list.forEach(function(q){ x0=Math.min(x0,q[0]); x1=Math.max(x1,q[0]+w); y0=Math.min(y0,q[1]); y1=Math.max(y1,q[1]+h); }); off=Math.hypot((x0+x1)/2-mx,(y0+y1)/2-my); }
     if(list.length>best.length || (list.length===best.length && list.length && off<bestOff)){ best=list; bestOff=off; bestO=[ox,oy]; }
   }
@@ -537,8 +533,8 @@ function packAt(f,al,orient,rot){
         run=0; } }
     if(bR && bN>=Math.max(2,0.5*best.length)){ var blk=[]; for(var ry=bR[0];ry<=bR[1];ry++) for(var cx2=bR[2];cx2<=bR[3];cx2++) blk.push([bestO[0]+cx2*(w+gx), bestO[1]+ry*(h+gy)]); best=blk; }
   }
-  return best.map(function(q){ var x=q[0],y=q[1];
-    return { ll:[[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map(back), centre:back([x+w/2,y+h/2]) }; });
+  return best.map(function(q){ var x=q[0],y=q[1], ri=Math.round((slopeAlongY?y-minY:x-minX)/(slopeAlongY?h+gy:w+gx)), ci=(slopeAlongY?x:y);
+    return { row:ri, along:ci, ll:[[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map(back), centre:back([x+w/2,y+h/2]) }; });
 }
 function layout(f){
   if(f.auto){ // Best fit: try every edge and both panel orientations, keep the layout with the most panels.
@@ -579,9 +575,8 @@ function chosen(){
     if(f.off) return;
     var free=[]; f.slots.forEach(function(sl,i){ if(!slotBlocked(f,sl)) free.push({f:f,i:i,c:sl.centre}); });
     if(mode!=='max' && free.length){ // keep a package's panels together, centred on the free space
-      var la=0,ln=0; free.forEach(function(s){ la+=s.c.lat; ln+=s.c.lng; }); la/=free.length; ln/=free.length;
-      var k=Math.cos(la*Math.PI/180);
-      free.forEach(function(s){ s.d=Math.pow(s.c.lat-la,2)+Math.pow((s.c.lng-ln)*k,2); });
+      var mr=0, ma=0; free.forEach(function(s){ var sl=f.slots[s.i]; mr+=sl.row; ma+=sl.along; }); mr/=free.length; ma/=free.length;
+      free.forEach(function(s){ var sl=f.slots[s.i]; s.d=Math.abs(sl.row-mr)*1000+Math.abs(sl.along-ma); }); // whole rows first, each row centred
       free.sort(function(a,b){ return a.d-b.d; });
     }
     all=all.concat(free);
@@ -1142,10 +1137,10 @@ function pickCheck(id,force){
   if(!good.length){ var best=fs.filter(function(g){ return faceFit(g)>=1; }).sort(function(a,b){ return factor(b)*Math.min(faceFit(b),8)-factor(a)*Math.min(faceFit(a),8); })[0]; if(best) good=[best]; }
   good.forEach(function(g){ g.off=false; build(g); }); roofLabels(r);
   var cap=0; faces.forEach(function(g){ if(!g.off) cap+=faceFit(g); });
-  mode='max'; // show every panel that fits on the sunny faces; the packages are one tap away
+  mode= cap>=PKG.p880.n ? 'p880' : cap>=PKG.p616.n ? 'p616' : 'max'; // a realistic home system first; "Fill my roof" shows everything that fits
   refresh();
   var nf=fs.length, msg='Found your roof: '+nf+' face'+(nf===1?'':'s')+', measured from LINZ LiDAR. ';
-  if(good.length) msg+='Showing the most panels that fit on your sunniest face'+(good.length>1?'s':'')+' ('+cap+'). Pick a package below to see its price. ';
+  if(good.length) msg+= mode==='max' ? 'Panels are on your sunniest face'+(good.length>1?'s':'')+'. ' : 'Showing the '+PKG[mode].kw+' kW package in full rows on your sunniest face'+(good.length>1?'s':'')+'. Your sunny faces fit up to '+cap+' panels: press “Fill my roof” to see them all. ';
   msg+='Tap faces to add or remove panels. If the outline sits off the roof in the photo, drag “✥ Move roof” to line it up.';
   if(r.wasAuto) msg+=' Not your house? Press Start again and click your own roof.';
   noteBar(msg); track('autopick');
@@ -1760,7 +1755,8 @@ function refresh(keepCards){
     h='<small>Your roof</small><h3>Fits up to '+cap+' panels ('+(cap*CFG.watts/1000).toFixed(2)+' kW)</h3><ul>';
     ['p616','p880'].forEach(function(k){ var p=PKG[k]; h+='<li>'+p.kw+' kW package ('+p.n+' panels): '+(cap>=p.n?'<strong>fits</strong> — from '+money(p.price):'<span class="warn">needs '+(p.n-cap)+' more panel space'+(p.n-cap===1?'':'s')+'</span>')+'</li>'; });
     h+='</ul>';
-    if(cap>PKG.p880.n) h+='<p>Room for more than 20 panels? Larger systems are quoted to suit — send your design.</p>';
+    if(cap>30) h+='<p>Most homes on single-phase power connect up to about 30 panels (13 kW). Bigger systems need a check of your power supply, so they’re quoted to suit — send your design.</p>';
+    else if(cap>PKG.p880.n) h+='<p>Room for more than 20 panels? Larger systems are quoted to suit — send your design.</p>';
     else if(cap<PKG.p616.n) h+='<p>Smaller and solar-only systems are quoted to suit your roof. Send your design, or tap another face to add panels.</p>';
     else h+='<p>Tap a package above to see it laid out on your roof.</p>';
     pkgTxt='Fill my roof ('+cap+' panels)';
