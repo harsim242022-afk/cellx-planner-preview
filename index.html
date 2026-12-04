@@ -90,6 +90,7 @@
 .rp-tag.off{background:rgba(255,255,255,.92);color:#062b23;}
 .rp-tag.off b{color:var(--gold-ink);}
 .rp-len{white-space:nowrap;padding:1px 6px;border-radius:5px;background:rgba(255,255,255,.92);color:#062b23;font:700 11px var(--sans);transform:translate(-50%,-50%);display:inline-block;box-shadow:0 1px 3px rgba(0,0,0,.35);}
+.rp-orient{margin:4px 0 12px;}.rp-orient>span{display:block;font-size:13px;font-weight:600;margin-bottom:5px;}.rp-orient .rp-seg{margin-top:0;}.rp-orient .rp-seg button{white-space:nowrap;display:flex;align-items:center;justify-content:center;}.rp-oi{display:inline-block;border:1.5px solid currentColor;border-radius:2px;margin-right:5px;vertical-align:-2px;background:repeating-linear-gradient(90deg,transparent 0 3px,currentColor 3px 4px);opacity:.8;}.rp-oi.portrait{width:8px;height:13px;}.rp-oi.landscape{width:13px;height:8px;}.rp-oi.auto{display:none;}
 .rp-seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:8px;}
 .rp-seg button{min-height:38px;padding:4px;border:1px solid var(--line);border-radius:8px;background:#fff;font:700 12.5px var(--sans);color:var(--forest-deep);cursor:pointer;}
 .rp-seg button[aria-pressed=true]{background:var(--forest);border-color:var(--forest);color:#fff;}
@@ -399,6 +400,7 @@ var lkey=B.getAttribute('data-linz-key')||''; if(lkey.indexOf('{{')>-1) lkey='';
 // JA Solar JAM54D41-440/LB: 1762 x 1134 x 30 mm, 22 kg, 440 W. Mid clamps leave about 20 mm between panels.
 // Clear space kept to the roof edges (planning allowance, the installer confirms on site):
 //   eaves 400 mm (the LiDAR/photo outline includes the gutter), barge/gable edge 400 mm, ridge, hips and valleys 300 mm.
+var orientAll=null; // null = best fit per face, else 'portrait' or 'landscape' for every face
 var CFG={ pw:1.134, ph:1.762, watts:440, gap:0.02, setback:0.3, clr:{eave:0.4, barge:0.4, line:0.3, edge:0.4}, yLo:1150, yHi:1350 };
 var PKG={
   p616:{n:14,kw:'6.16',inv:'6 kW hybrid inverter',price:num(B.getAttribute('data-p-family')),name:'6.16 kW solar + 10.24 kWh battery'},
@@ -628,7 +630,7 @@ function addFace(pts,o){
   o=o||{};
   var P=proj(pts[0].lat,pts[0].lng), m=pts.map(P.to), al=(o.align!=null)?o.align:longestEdge(m);
   var f={ id:Date.now()+'-'+(faceSeq++), letter:nextLetter(), pts:pts, align:al, longest:al,
-    facing:o.facing||edgeFacing(m,al), pitch:(o.pitch!=null)?o.pitch:25, orient:'portrait', rot:0, auto:true, blocked:[], slots:[], checked:!!o.facing, roof:o.roof||null, off:!!o.off, kinds:o.kinds||null };
+    facing:o.facing||edgeFacing(m,al), pitch:(o.pitch!=null)?o.pitch:25, orient:orientAll||'portrait', rot:0, auto:!orientAll, blocked:[], slots:[], checked:!!o.facing, roof:o.roof||null, off:!!o.off, kinds:o.kinds||null };
   f.group=L.layerGroup().addTo(map);
   faces.push(f); build(f); return f;
 }
@@ -1702,8 +1704,8 @@ function faceCard(f){
     '<label>Roof pitch<select data-k="pitch">'+pit+'</select></label></div>'+
     lidarText(f)+
     '<div class="rp-seg" role="group" aria-label="Panel layout"><button type="button" data-k="auto" aria-pressed="'+(f.auto?'true':'false')+'">Best fit</button>'+
-    '<button type="button" data-k="portrait" aria-pressed="'+(!f.auto&&f.orient==='portrait'?'true':'false')+'">Upright</button>'+
-    '<button type="button" data-k="landscape" aria-pressed="'+(!f.auto&&f.orient==='landscape'?'true':'false')+'">Sideways</button></div>'+
+    '<button type="button" data-k="portrait" aria-pressed="'+(!f.auto&&f.orient==='portrait'?'true':'false')+'">Portrait</button>'+
+    '<button type="button" data-k="landscape" aria-pressed="'+(!f.auto&&f.orient==='landscape'?'true':'false')+'">Landscape</button></div>'+
     '<label class="rp-range">Panel angle: <span data-rotv>'+(f.rot>0?'+':'')+f.rot+'°</span><input type="range" min="-45" max="45" step="1" value="'+f.rot+'" data-k="rot" aria-label="Rotate the panel rows" /></label>'+
     '<div class="rp-row"><button class="rp-btn small" type="button" data-k="fillall">'+(f.fillAll?'Neat block':'Fill every space')+'</button><button class="rp-btn small" type="button" data-k="align">Line up with next edge</button>'+
     (lines?'<button class="rp-btn small" type="button" data-k="lines">Edit roof lines</button>':'')+
@@ -1714,7 +1716,10 @@ function faceList(){
   if(!faces.length) return '';
   var ord=faces.slice().sort(function(a,b){ var ca=faceFit(a)?1:0, cb=faceFit(b)?1:0; return (cb-ca) || (factor(b)-factor(a)) || a.letter.localeCompare(b.letter); });
   var main=ord.filter(function(f){ return faceFit(f) || !f.off; }), rest=ord.filter(function(f){ return !faceFit(f) && f.off; });
-  var h='<p class="rp-faces-h">Tap a face to add or remove panels. Sunniest first.</p>'+main.map(faceCard).join('');
+  var oa=faces.every(function(f){ return f.auto; })?'auto':faces.every(function(f){ return !f.auto&&f.orient==='portrait'; })?'portrait':faces.every(function(f){ return !f.auto&&f.orient==='landscape'; })?'landscape':'';
+  var h='<div class="rp-orient"><span>Panel direction</span><div class="rp-seg" role="group" aria-label="Panel direction on every face">'+
+    [['auto','Best fit'],['portrait','Portrait'],['landscape','Landscape']].map(function(o){ return '<button type="button" data-k="all-'+o[0]+'" aria-pressed="'+(oa===o[0])+'"><i class="rp-oi '+o[0]+'" aria-hidden="true"></i>'+o[1]+'</button>'; }).join('')+
+    '</div></div><p class="rp-faces-h">Tap a face to add or remove panels. Sunniest first.</p>'+main.map(faceCard).join('');
   if(rest.length) h+='<details class="rp-small"'+(openAdj.small?' open':'')+' data-small><summary>'+rest.length+' small face'+(rest.length===1?'':'s')+' with no room for panels</summary>'+rest.map(faceCard).join('')+'</details>';
   return h;
 }
@@ -1765,7 +1770,7 @@ function refresh(keepCards){
     faces.forEach(function(f){
       if(f.off) return;
       var used=sel.filter(function(s){ return s.f===f; }).length, fit=f.slots.filter(function(sl){ return !slotBlocked(f,sl); }).length;
-      lines.push('Roof '+f.letter+': about '+Math.round(faceArea(f).slope)+' m², faces '+f.facing+', '+(f.pitch<10?'flat/low':f.pitch+'°')+(f.lidar&&f.lidar.ok?(f.manualPitch?' (LiDAR says '+f.lidar.deg_r+'°)':' (LiDAR ±'+f.lidar.err+'°)'):'')+', '+(f.orient==='portrait'?'upright':'sideways')+(f.rot?' at '+f.rot+'°':'')+', '+used+' shown / '+fit+' fit'+(f.blocked.length?', '+f.blocked.length+' spot(s) marked unusable':'')+(f.checked?'':' (direction not confirmed)'));
+      lines.push('Roof '+f.letter+': about '+Math.round(faceArea(f).slope)+' m², faces '+f.facing+', '+(f.pitch<10?'flat/low':f.pitch+'°')+(f.lidar&&f.lidar.ok?(f.manualPitch?' (LiDAR says '+f.lidar.deg_r+'°)':' (LiDAR ±'+f.lidar.err+'°)'):'')+', '+(f.orient==='portrait'?'portrait':'landscape')+(f.rot?' at '+f.rot+'°':'')+', '+used+' shown / '+fit+' fit'+(f.blocked.length?', '+f.blocked.length+' spot(s) marked unusable':'')+(f.checked?'':' (direction not confirmed)'));
     });
     if(n) lines.push('Estimated generation: '+$('rp-gen').textContent+' kWh/yr (planner estimate).');
   }
@@ -2187,7 +2192,10 @@ $('rp-faces').addEventListener('input',function(e){
   cancelAnimationFrame(rotRaf); rotRaf=requestAnimationFrame(function(){ build(f); refresh(true); });
 });
 $('rp-faces').addEventListener('click',function(e){
-  var b=e.target.closest('button[data-k]'); if(!b) return; var card=b.closest('.rp-face'); var f=faces.filter(function(x){ return String(x.id)===card.getAttribute('data-id'); })[0]; if(!f) return;
+  var b=e.target.closest('button[data-k]'); if(!b) return;
+  var ak=b.getAttribute('data-k'); if(ak.indexOf('all-')===0){ ak=ak.slice(4); orientAll=ak==='auto'?null:ak;
+    faces.forEach(function(f){ if(ak==='auto') f.auto=true; else { f.orient=ak; f.auto=false; } build(f); }); refresh(); return; }
+  var card=b.closest('.rp-face'); var f=faces.filter(function(x){ return String(x.id)===card.getAttribute('data-id'); })[0]; if(!f) return;
   var k=b.getAttribute('data-k');
   if(k==='toggle'){ toggleFace(f); return; }
   if(k==='relines'){ if(roofs[f.roof]) redrawLines(roofs[f.roof]); return; }
