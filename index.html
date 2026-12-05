@@ -1639,7 +1639,10 @@ function findRoof(ll,auto,info){
   var have=Object.keys(roofs).map(function(k){ return roofs[k]; }).filter(function(r){ return r.mode==='lines' && insideRoof(r,ll); })[0];
   if(have){ $('rp-tapmsg').textContent='That roof is already mapped. Click another building, or press Cancel and click its faces to add panels.'; return; }
   if(lidarOff || !window.Lerc || !window.fetch){ detectFace(ll); return; }
-  var c=nztm(ll.lat,ll.lng), S=36, E0=Math.floor(c[0])-S, Ntop=Math.floor(c[1])+S, Wd=2*S, Ht=2*S;
+  var c=nztm(ll.lat,ll.lng), S=36;
+  if(info && info.bld){ // centre the LiDAR read on the house, not the address point: on a long section the house can sit 40 m back from the road
+    var cb=[0,0]; info.bld.forEach(function(p){ var m=nztm(p.lat,p.lng); cb[0]+=m[0]/info.bld.length; cb[1]+=m[1]/info.bld.length; }); c=cb; }
+  var  E0=Math.floor(c[0])-S, Ntop=Math.floor(c[1])+S, Wd=2*S, Ht=2*S;
   findBusy=true; $('rp-tapmsg').textContent='Reading the LINZ LiDAR heights around that spot…';
   dsmCells(E0,Ntop-Ht,E0+Wd,Ntop).then(function(D){
     if(findDone()) return;
