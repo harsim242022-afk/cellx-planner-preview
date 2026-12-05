@@ -1319,6 +1319,25 @@ function detectRoof(G, seed, opt){
   } }
   tidy(3);
   if(mergeAll()){ relabel(); refit(); }
+  // 6b. split a big plane in two along a straight line when the LiDAR says it is really two faces
+  //     (a hip or valley the region growing walked across: two south-ish faces either side of a bay)
+  function sse(list,p){ var e=0; list.forEach(function(c){ var d=dist(p,c); e+=d*d; }); return e; }
+  function trySplit(ix){ var P=planes[ix], L0=P.cells; if(L0.length<36) return false;
+    var f0=fit(L0); if(!f0) return false; var e0=sse(L0,f0), r0=Math.sqrt(e0/L0.length); if(r0<0.045) return false;
+    var best=null;
+    for(var t=0;t<180;t+=7.5){ var ca=Math.cos(t*Math.PI/180), sa=Math.sin(t*Math.PI/180), pr=L0.map(function(c){ return X(c)*ca+Y(c)*sa; }),
+        lo=Math.min.apply(null,pr), hi=Math.max.apply(null,pr);
+      for(var o=lo+2.5;o<=hi-2.5;o+=0.5){ var A1=[],B1=[]; L0.forEach(function(c,ii){ (pr[ii]<o?A1:B1).push(c); });
+        if(A1.length<12||B1.length<12) continue; var fa=fit(A1), fb=fit(B1); if(!fa||!fb) continue;
+        var e1=sse(A1,fa)+sse(B1,fb); if(!best||e1<best.e) best={e:e1,A:A1,B:B1,fa:fa,fb:fb}; } }
+    if(!best || best.e>0.6*e0 || r0<0.06) return false;
+    var ang=Math.acos(Math.min(1,(best.fa.a*best.fb.a+best.fa.b*best.fb.b+1)/Math.sqrt((best.fa.a*best.fa.a+best.fa.b*best.fa.b+1)*(best.fb.a*best.fb.a+best.fb.b*best.fb.b+1))))*180/Math.PI;
+    // a real fold (hip/valley) or a step between two parallel sections (the eave of one section sits lower)
+    var stp=0, nb0=0; best.A.forEach(function(c){ if(nbrs(c).some(function(q){ return lab[q]===ix && best.B.indexOf(q)>=0; })){ stp+=Math.abs((best.fa.a-best.fb.a)*X(c)+(best.fa.b-best.fb.b)*Y(c)+best.fa.c-best.fb.c); nb0++; } });
+    stp=nb0?stp/nb0:0; if(ang<9 && stp<0.15) return false;
+    var nid=planes.length; best.B.forEach(function(c){ lab[c]=nid; }); planes.push({a:best.fb.a,b:best.fb.b,c:best.fb.c,n:best.B.length,cells:best.B});
+    P.cells=best.A; P.a=best.fa.a; P.b=best.fa.b; P.c=best.fa.c; P.n=best.A.length; return true; }
+  for(var sp=0;sp<6;sp++){ var did=false; for(var ix=0;ix<planes.length;ix++) if(planes[ix].cells.length && trySplit(ix)) did=true; if(!did) break; tidy(1); }
   // drop tiny planes (chimneys, aerials) and planes made of scattered cells (trees)
   planes.forEach(function(p,ix){ if(p.cells.length && (p.cells.length<MINP || (p.cells.length<20 && Math.atan(Math.hypot(p.a,p.b))>0.8))){ p.cells.forEach(function(c){ lab[c]=-1; }); p.cells=[]; } });
   tidy(2); planes.forEach(function(p){ if(p.cells.length && p.cells.length<MINP){ p.cells.forEach(function(c){ lab[c]=-1; }); p.cells=[]; } });
@@ -1452,13 +1471,24 @@ function detectRoof(G, seed, opt){
   var pairs=Object.keys(adj).filter(function(kk){ return adj[kk].length>=2; }); if(opt.debug) console.log('  pairs',JSON.stringify(Object.keys(adj).map(function(kk){return kk+':'+adj[kk].length;})));
   var isAdj={}; pairs.forEach(function(kk){ isAdj[kk]=1; });
   function A_(x,y){ return isAdj[Math.min(x,y)+'_'+Math.max(x,y)]; }
-  var segs=[];
+  var segs=[], stepL={}; planes.forEach(function(p,ix){ p.ix=ix; });
+  function stepSeg(P,Q,pts){ // two sections that don't fold into each other but step: draw the boundary itself if it is straight
+    if(pts.length<4) return; var cx=0,cy=0; pts.forEach(function(p){ cx+=p[0]; cy+=p[1]; }); cx/=pts.length; cy/=pts.length;
+    var h=0; pts.forEach(function(p){ h+=Math.abs((P.a-Q.a)*p[0]+(P.b-Q.b)*p[1]+P.c-Q.c); }); h/=pts.length; if(h<0.15) return;
+    var sxx=0,sxy=0,syy=0; pts.forEach(function(p){ var dx=p[0]-cx, dy=p[1]-cy; sxx+=dx*dx; sxy+=dx*dy; syy+=dy*dy; });
+    var th=0.5*Math.atan2(2*sxy,sxx-syy), u=[Math.cos(th),Math.sin(th)], ts=pts.map(function(p){ return (p[0]-cx)*u[0]+(p[1]-cy)*u[1]; }),
+        dv=pts.map(function(p){ return Math.abs(-(p[0]-cx)*u[1]+(p[1]-cy)*u[0]); }), md=dv.reduce(function(a,b){ return a+b; },0)/dv.length;
+    var t0=Math.min.apply(null,ts)-0.5, t1=Math.max.apply(null,ts)+0.5; if(t1-t0<2.3 || md>0.6) return;
+    function cut(t,side){ var to= side<0 ? -toOutline([cx,cy],[-u[0],-u[1]],-t-0.01) : toOutline([cx,cy],u,t-0.01); return isFinite(to)&&Math.abs(to-t)<3.5 ? to : t; }
+    var a=cut(t0,-1), b=cut(t1,1), nn=[-u[1],u[0]], sP=0; P.cells.forEach(function(c){ sP+=(X(c)-cx)*nn[0]+(Y(c)-cy)*nn[1]; });
+    stepL[Math.min(P.ix,Q.ix)+'_'+Math.max(P.ix,Q.ix)]={p:[cx,cy],n:nn,half:Math.max(Math.abs(a),Math.abs(b)),pos:sP>=0?P.ix:Q.ix,neg:sP>=0?Q.ix:P.ix};
+    segs.push([[cx+u[0]*a,cy+u[1]*a],[cx+u[0]*b,cy+u[1]*b]]); }
   pairs.forEach(function(kk){
-    var ab=kk.split('_').map(Number), P=planes[ab[0]], Q=planes[ab[1]], na=[P.a-Q.a,P.b-Q.b], nl=Math.hypot(na[0],na[1]); if(nl<0.05) return;
+    var ab=kk.split('_').map(Number), P=planes[ab[0]], Q=planes[ab[1]], na=[P.a-Q.a,P.b-Q.b], nl=Math.hypot(na[0],na[1]); if(nl<0.05){ stepSeg(P,Q,adj[kk]); return; }
     var u2=[-na[1]/nl, na[0]/nl], pts=adj[kk], cx=0, cy=0; pts.forEach(function(p){ cx+=p[0]; cy+=p[1]; }); cx/=pts.length; cy/=pts.length;
     // closest point on the intersection line to the boundary centre
     var dd=(na[0]*cx+na[1]*cy+(P.c-Q.c))/(nl*nl), p0=[cx-na[0]*dd, cy-na[1]*dd];
-    var off2=0; pts.forEach(function(p){ off2+=Math.abs((na[0]*p[0]+na[1]*p[1]+(P.c-Q.c))/nl); }); off2/=pts.length; if(off2>1.3){ if(opt.debug) console.log('  drop step',kk,off2.toFixed(2)); return; } // planes don't really meet here (a step)
+    var off2=0; pts.forEach(function(p){ off2+=Math.abs((na[0]*p[0]+na[1]*p[1]+(P.c-Q.c))/nl); }); off2/=pts.length; if(off2>1.3){ if(opt.debug) console.log('  step',kk,off2.toFixed(2)); stepSeg(P,Q,pts); return; } // planes don't really meet here (a step)
     var ts=pts.map(function(p){ return (p[0]-p0[0])*u2[0]+(p[1]-p0[1])*u2[1]; }), tmin=Math.min.apply(null,ts)-0.5, tmax=Math.max.apply(null,ts)+0.5;
     if(tmax-tmin<2.3){ if(opt.debug) console.log('  drop point-touch',kk); return; }
     var js=[]; planes.forEach(function(Rp,rx){ if(rx===ab[0]||rx===ab[1]) return; if(!A_(ab[0],rx)&&!A_(ab[1],rx)) return; var J=inter3(P,Q,Rp); if(!J) return; var tj=(J[0]-p0[0])*u2[0]+(J[1]-p0[1])*u2[1]; js.push({t:tj,p:J}); });
@@ -1514,6 +1544,8 @@ function detectRoof(G, seed, opt){
       if(!any) continue; var z=zAt(w[0],w[1]), bl=-1, be=1e9;
       Object.keys(cand).forEach(function(s){ var pl=planes[+s], e=z===z ? Math.abs(z-(pl.a*w[0]+pl.b*w[1]+pl.c)) : 0; if(e<be){ be=e; bl=+s; } });
       if(z!==z){ var c0=cellAt(w[0],w[1]); if(c0>=0 && lab[c0]>=0) bl=lab[c0]; }
+      if(z===z && bl>=0) Object.keys(cand).forEach(function(s2){ var st=stepL[Math.min(bl,+s2)+'_'+Math.max(bl,+s2)]; if(!st) return; // a step between parallel sections: the straight step line decides
+        var sd=(w[0]-st.p[0])*st.n[0]+(w[1]-st.p[1])*st.n[1], al=Math.abs((w[0]-st.p[0])*st.n[1]-(w[1]-st.p[1])*st.n[0]); if(al>st.half+1) return; bl= sd>=0 ? st.pos : st.neg; });
       R[k2]=bl; }
     function nb4(k){ var i=k%GX, j=(k-i)/GX, o=[]; if(i>0) o.push(k-1); if(i<GX-1) o.push(k+1); if(j>0) o.push(k-GX); if(j<GY-1) o.push(k+GX); return o; }
     // inside spots with no plane nearby take their neighbours' plane
@@ -1652,8 +1684,10 @@ function findRoof(ll,auto,info){
     D.cells.forEach(function(q){ var i=Math.floor(q[0]-E0), j=Math.floor(Ntop-q[1]); if(i>=0&&j>=0&&i<Wd&&j<Ht) G.z[j*Wd+i]=q[2]; });
     var loc=function(p){ var m=nztm(p.lat,p.lng); return [m[0]-E0-0.5, m[1]-(Ntop-0.5)]; }, clip=null, seed=[c[0]-E0-0.5, c[1]-(Ntop-0.5)];
     if(info && info.bld){ clip=info.bld.map(loc); seed=innerPoint(clip); }
-    var res=detectRoof(G,seed,clip?{seedR:6,clip:clip}:{seedR:auto?22:4});
-    if(res.err && clip) res=detectRoof(G,[c[0]-E0-0.5, c[1]-(Ntop-0.5)],{seedR:auto?22:4}); // outline older or newer than the LiDAR
+    // no building outline yet (new build): keep to the section, so a house built hard up against the neighbour's isn't joined to it
+    var pclip= !clip && auto && info && info.parcel && info.parcel.length>2 ? info.parcel.map(loc) : null;
+    var res=detectRoof(G,seed,clip?{seedR:6,clip:clip}:pclip?{seedR:22,clip:pclip}:{seedR:auto?22:4});
+    if(res.err && (clip||pclip)) res=detectRoof(G,[c[0]-E0-0.5, c[1]-(Ntop-0.5)],{seedR:auto?22:4}); // outline older or newer than the LiDAR
     if(!res.err && auto){ // an address search must land on a house: a shed, fence, hedge or parked van is too small or too thin
       var oa=0, ol=res.outline, n9=ol.length; for(var i9=0;i9<n9;i9++){ var u9=ol[i9], v9=ol[(i9+1)%n9]; oa+=u9[0]*v9[1]-v9[0]*u9[1]; } oa=Math.abs(oa)/2;
       var per=0; for(i9=0;i9<n9;i9++) per+=Math.hypot(ol[(i9+1)%n9][0]-ol[i9][0],ol[(i9+1)%n9][1]-ol[i9][1]);
