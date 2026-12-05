@@ -274,7 +274,7 @@
           <h2 class="rp-h" style="margin-top:22px"><span>3</span>Choose your system</h2>
           <p class="rp-hint"><b>Fill my roof</b> shows every panel that fits on the faces you’ve ticked. The packages lay out 14 or 20 panels on your sunniest faces.</p>
           <div class="rp-modes" role="group" aria-label="What to show on the roof">
-            <button type="button" data-mode="max" aria-pressed="true">Fill my roof<small>show what fits</small></button>
+            <button type="button" data-mode="max" aria-pressed="true">Fill my roof<small>up to 22 panels</small></button>
             <button type="button" data-mode="p616" aria-pressed="false">6.16 kW<small>14 panels</small></button>
             <button type="button" data-mode="p880" aria-pressed="false">8.80 kW<small>20 panels</small></button>
           </div>
@@ -401,7 +401,7 @@ var lkey=B.getAttribute('data-linz-key')||''; if(lkey.indexOf('{{')>-1) lkey='';
 // Clear space kept to the roof edges (planning allowance, the installer confirms on site):
 //   eaves 400 mm (the LiDAR/photo outline includes the gutter), barge/gable edge 400 mm, ridge, hips and valleys 300 mm.
 var orientAll=null; // null = best fit per face, else 'portrait' or 'landscape' for every face
-var CFG={ maxRows:2, pw:1.134, ph:1.762, watts:440, gap:0.02, setback:0.3, clr:{eave:0.4, barge:0.4, line:0.3, edge:0.4}, yLo:1150, yHi:1350 };
+var CFG={ maxRows:2, maxPanels:22, pw:1.134, ph:1.762, watts:440, gap:0.02, setback:0.3, clr:{eave:0.4, barge:0.4, line:0.3, edge:0.4}, yLo:1150, yHi:1350 };
 var PKG={
   p616:{n:14,kw:'6.16',inv:'6 kW hybrid inverter',price:num(B.getAttribute('data-p-family')),name:'6.16 kW solar + 10.24 kWh battery'},
   p880:{n:20,kw:'8.80',inv:'8 kW hybrid inverter',price:num(B.getAttribute('data-p-highuse')),name:'8.80 kW solar + 10.24 kWh battery'}
@@ -481,7 +481,7 @@ function edgeFacing(pts,i){
 }
 
 /* ---------- state ---------- */
-var showLens=false, faces=[], mode='max', drawing=null, erasing=false, measuring=null, tapping=false, letters='ABCDEFGH';
+var showLens=false, faces=[], mode='max', pick={}, drawing=null, erasing=false, measuring=null, tapping=false, letters='ABCDEFGH';
 
 // Pack panels onto one roof face for one edge alignment, panel orientation and extra angle.
 function packAt(f,al,orient,rot){
@@ -578,9 +578,13 @@ function slotBlocked(f,sl){
 }
 function chosen(){
   var order=faces.slice().sort(function(a,b){ return factor(b)-factor(a); }), all=[], capTot=0;
-  var quota={};
-  if(mode!=='max'){ // pick the sunny faces with the most room, plus any same-direction face beside them; share the package between them, 2 rows each
-    var on=order.filter(function(f){ return !f.off; }), top=on.length?factor(on[0]):0, N=PKG[mode].n;
+  var quota={}, N=mode==='max'?CFG.maxPanels:mode==='custom'?0:PKG[mode].n;
+  if(mode==='custom'){ // the customer's own panels: the boxes they tapped
+    order.forEach(function(f){ if(f.off) return; f.slots.forEach(function(sl,i){ if(slotBlocked(f,sl)) return; capTot++; if(pick[f.id+':'+i]) all.push({f:f,i:i,c:sl.centre}); }); });
+    return { cap:capTot, sel:all.slice(0,CFG.maxPanels) };
+  }
+  if(N){ // pick the sunny faces with the most room, plus any same-direction face beside them; share the package between them, 2 rows each
+    var on=order.filter(function(f){ return !f.off; }), top=on.length?factor(on[0]):0;
     var freeN=function(f){ return f.slots.filter(function(sl){ return !slotBlocked(f,sl); }).length; };
     var cand=on.filter(function(f){ return factor(f)>=top-0.08 && freeN(f)>=4; }).sort(function(a,b){ return freeN(b)*factor(b)-freeN(a)*factor(a); });
     var grp=[], capG=0; cand.forEach(function(f){ if(capG<N){ grp.push(f); capG+=freeN(f); } });
@@ -595,9 +599,9 @@ function chosen(){
   order.forEach(function(f){
     if(f.off) return;
     var free=[]; f.slots.forEach(function(sl,i){ if(!slotBlocked(f,sl)) free.push({f:f,i:i,c:sl.centre}); }); capTot+=free.length;
-    if(mode!=='max' && free.length){ // keep a package's panels together, centred on the free space
+    if(free.length){ // keep a package's panels together, centred on the free space
       // a package sits as one block: as few rows as it needs, the panels split evenly between them and centred on one line
-      var need=Math.min(quota[f.id]!=null?quota[f.id]:1e9, PKG[mode].n-all.length); if(need<=0) return;
+      var need=Math.min(quota[f.id]!=null?quota[f.id]:1e9, N-all.length); if(need<=0) return;
       var RW={}; free.forEach(function(s){ var r=f.slots[s.i].row; (RW[r]=RW[r]||[]).push(s); });
       var rk=Object.keys(RW).map(Number), mr=0; free.forEach(function(s){ mr+=f.slots[s.i].row; }); mr/=free.length;
       rk.sort(function(u,v){ return (RW[v].length-RW[u].length) || (Math.abs(u-mr)-Math.abs(v-mr)); });
@@ -611,7 +615,7 @@ function chosen(){
     }
     all=all.concat(free);
   });
-  var cap=capTot, sel= mode==='max' ? all : all.slice(0,PKG[mode].n);
+  var cap=capTot, sel=all.slice(0,N);
   return { cap:cap, sel:sel };
 }
 
@@ -1171,7 +1175,7 @@ function pickCheck(id,force){
   refresh();
   var nf=fs.length, msg='Found your roof: '+nf+' face'+(nf===1?'':'s')+', measured from LINZ LiDAR. ';
   if(good.length) msg+= mode==='max' ? 'Panels are on your sunniest face'+(good.length>1?'s':'')+'. ' : 'Showing the '+PKG[mode].kw+' kW package in full rows on your sunniest face'+(good.length>1?'s':'')+'. Your sunny faces fit up to '+cap+' panels: press “Fill my roof” to see them all. ';
-  msg+='Tap faces to add or remove panels. If the outline sits off the roof in the photo, drag “✥ Move roof” to line it up.';
+  msg+='Tap a white box to add a panel, or a panel to take it away (up to '+CFG.maxPanels+'). Tap a face label to turn a face on or off. If the outline sits off the roof in the photo, drag “✥ Move roof” to line it up.';
   if(r.wasAuto) msg+=' Not your house? Press Start again and click your own roof.';
   noteBar(msg); track('autopick');
 }
@@ -1675,7 +1679,10 @@ map.on('click',function(e){
 /* ---------- face rendering ---------- */
 function build(f){
   lidarCheck(f);
-  layout(f); f.group.clearLayers();
+  var kept=Object.keys(pick).filter(function(k){ return k.split(':')[0]===String(f.id); });
+  kept.forEach(function(k){ delete pick[k]; });
+  layout(f);
+  if(mode==='custom' && kept.length && !f.off){ var c=0; f.slots.forEach(function(sl,i){ if(c<kept.length && !slotBlocked(f,sl)){ pick[f.id+':'+i]=1; c++; } }); } // a re-laid face keeps its number of panels f.group.clearLayers();
   f.outline=L.polygon(f.pts,{color:'#e7c474',weight:2,fill:false,dashArray:'6 4',interactive:false}).addTo(f.group);
   var n=f.pts.length; if(!f.roof) L.polyline([f.pts[f.align%n],f.pts[(f.align+1)%n]],{color:'#e7c474',weight:5,opacity:.9,interactive:false}).addTo(f.group);
   f.hit=L.polygon(f.pts,{stroke:false,fill:true,fillColor:'#e7c474',fillOpacity:f.off?0.22:0.02,interactive:true}).addTo(f.group);
@@ -1695,7 +1702,6 @@ function paint(sel){
   faces.forEach(function(f){
     f.panels.clearLayers();
     if(f.off) return; // no ghost panels on faces the customer hasn't chosen
-    if(mode!=='max' && !f.slots.some(function(_,i){ return on[f.id+':'+i]; })) return; // a package face with no panels shows nothing, not an empty grid
     f.slots.forEach(function(sl,i){
       var blocked=slotBlocked(f,sl), used=on[f.id+':'+i];
       var st= used ? {color:'#c9d6ea',weight:1,fillColor:'#13294d',fillOpacity:.92}
@@ -1705,7 +1711,7 @@ function paint(sel){
       pg.on('click',function(e){
         if(picking && f.roof && roofs[f.roof]){ L.DomEvent.stopPropagation(e); pickDone(roofs[f.roof]); return; }
         if(drawing||measuring||tapping||lining) return;
-        if(!erasing){ L.DomEvent.stopPropagation(e); toggleFace(f); return; }
+        if(!erasing){ L.DomEvent.stopPropagation(e); tapSlot(f,i,sl,sel); return; }
         L.DomEvent.stopPropagation(e);
         if(slotBlocked(f,sl)){ var poly=sl.ll.map(function(l){ return [l.lng,l.lat]; }); f.blocked=f.blocked.filter(function(b){ return !inPoly([b.lng,b.lat],poly); }); }
         else f.blocked.push(sl.centre);
@@ -1714,9 +1720,17 @@ function paint(sel){
     });
   });
 }
+function tapSlot(f,i,sl,sel){ // a tap on a white box adds a panel there; a tap on a panel takes it away
+  if(slotBlocked(f,sl)) return;
+  if(mode!=='custom'){ pick={}; sel.forEach(function(s){ pick[s.f.id+':'+s.i]=1; }); mode='custom'; }
+  var k=f.id+':'+i;
+  if(pick[k]) delete pick[k];
+  else { var n=chosen().sel.length; if(n>=CFG.maxPanels){ noteBar('That’s the most we show: '+CFG.maxPanels+' panels ('+(CFG.maxPanels*CFG.watts/1000).toFixed(2)+' kW). Tap a panel to take it away, then tap a box to move it. Bigger systems are quoted to suit.'); return; } pick[k]=1; }
+  refresh(true); track('tapslot');
+}
 function faceFit(f){ return f.slots.filter(function(sl){ return !slotBlocked(f,sl); }).length; }
 var usedBy={};
-function faceInfo(f){ var cnt=faceFit(f), u=usedBy[f.id]||0; if(f.off) return cnt ? 'room for '+cnt : 'no room'; if(mode!=='max' && !u && cnt) return 'room for '+cnt+', not in this package'; if(mode!=='max' && u<cnt) return u+' of '+cnt+' panels'; return cnt+' panel'+(cnt===1?'':'s'); }
+function faceInfo(f){ var cnt=faceFit(f), u=usedBy[f.id]||0; if(f.off) return cnt ? 'room for '+cnt : 'no room'; if(!u && cnt) return 'room for '+cnt+(mode==='custom'?', tap the boxes to add':mode==='max'?'':', not in this package'); if(u<cnt) return u+' of '+cnt+' panels'; return cnt+' panel'+(cnt===1?'':'s'); }
 var openAdj={};
 function faceCard(f){
   var ar=faceArea(f), cnt=faceFit(f), sun=Math.round(factor(f)*100);
@@ -1763,6 +1777,7 @@ function faceList(){
 }
 
 /* ---------- summary + price ---------- */
+function pkgFor(n){ return mode==='p616'||mode==='p880' ? PKG[mode] : n===PKG.p880.n ? PKG.p880 : n===PKG.p616.n ? PKG.p616 : null; }
 function refresh(keepCards){
   var r=chosen(), sel=r.sel, n=sel.length, kw=n*CFG.watts/1000;
   usedBy={}; sel.forEach(function(x){ usedBy[x.f.id]=(usedBy[x.f.id]||0)+1; });
@@ -1770,7 +1785,7 @@ function refresh(keepCards){
   var eff=0; sel.forEach(function(s){ eff+=CFG.watts/1000*factor(s.f); });
   $('rp-n').textContent=n; $('rp-kw').textContent=kw.toFixed(2)+' kW';
   var ms=$('rp-mapsum'), busy=!!drawing||erasing||!!measuring||tapping||!!lining||picking;
-  ms.hidden=!n||busy; if(n) ms.innerHTML='<span>'+n+' panels · '+kw.toFixed(2)+' kW</span>'+(mode!=='max'&&PKG[mode].price?'<b>from '+money(PKG[mode].price)+'</b>':'<b>See price ↓</b>');
+  ms.hidden=!n||busy; if(n) ms.innerHTML='<span>'+n+' panels · '+kw.toFixed(2)+' kW</span>'+(pkgFor(n)?'<b>from '+money(pkgFor(n).price)+'</b>':'<b>See price ↓</b>');
   $('rp-gen').textContent= n ? (Math.round(eff*CFG.yLo/100)*100).toLocaleString('en-NZ')+'–'+(Math.round(eff*CFG.yHi/100)*100).toLocaleString('en-NZ') : '–';
   if(keepCards){ faces.forEach(function(f){ var cd=document.querySelector('.rp-face[data-id="'+f.id+'"]'); if(cd){ cd.querySelector('.rp-face-fit').textContent=faceInfo(f); var v=cd.querySelector('[data-rotv]'); if(v) v.textContent=(f.rot>0?'+':'')+f.rot+'°'; cd.querySelectorAll('.rp-seg button').forEach(function(b){ var k=b.getAttribute('data-k'); b.setAttribute('aria-pressed', k==='auto'?String(f.auto&&!f.lockO):String(oriOf(f)===k)); }); } }); }
   else $('rp-faces').innerHTML=faceList();
@@ -1782,15 +1797,21 @@ function refresh(keepCards){
   var box=$('rp-price'), cap=r.cap, h='', pkgTxt='';
   if(!faces.length){
     h='<small>Package price</small><h3>Find your roof to see what fits</h3><p>Our battery packages start <strong>from '+money(PKG.p616.price)+'</strong> incl. GST, installed in Canterbury.</p>';
+  } else if(mode==='custom'){
+    var pk=pkgFor(n);
+    h='<small>Your design</small><h3>'+n+' panel'+(n===1?'':'s')+' ('+kw.toFixed(2)+' kW)</h3>';
+    if(pk) h+='<div class="amt">from '+money(pk.price)+'<span>'+pk.name+' · incl. GST · installed in Canterbury</span></div>';
+    else h+='<p>Our packages are '+PKG.p616.n+' panels (from '+money(PKG.p616.price)+') and '+PKG.p880.n+' panels (from '+money(PKG.p880.price)+'). Other sizes are quoted to suit — send your design.</p>';
+    h+='<p>Tap a white box on the roof to add a panel, or tap a panel to take it away. Up to '+CFG.maxPanels+' panels.</p>';
+    pkgTxt='Customer’s own layout: '+n+' panels'+(pk?' ('+pk.name+' size)':'');
   } else if(mode==='max'){
-    h='<small>Your roof</small><h3>Fits up to '+cap+' panels ('+(cap*CFG.watts/1000).toFixed(2)+' kW)</h3><ul>';
+    h='<small>Your roof</small><h3>Showing '+n+' panels ('+kw.toFixed(2)+' kW)</h3>'+(cap>n?'<p>Your chosen faces have room for '+cap+'. We show up to '+CFG.maxPanels+', the most for a standard home system.</p>':'')+'<ul>';
     ['p616','p880'].forEach(function(k){ var p=PKG[k]; h+='<li>'+p.kw+' kW package ('+p.n+' panels): '+(cap>=p.n?'<strong>fits</strong> — from '+money(p.price):'<span class="warn">needs '+(p.n-cap)+' more panel space'+(p.n-cap===1?'':'s')+'</span>')+'</li>'; });
     h+='</ul>';
-    if(cap>30) h+='<p>Most homes on single-phase power connect up to about 30 panels (13 kW). Bigger systems need a check of your power supply, so they’re quoted to suit — send your design.</p>';
-    else if(cap>PKG.p880.n) h+='<p>Room for more than 20 panels? Larger systems are quoted to suit — send your design.</p>';
+    if(cap>PKG.p880.n) h+='<p>More than 20 panels are quoted to suit — send your design. Tap a white box to add a panel, or a panel to take it away.</p>';
     else if(cap<PKG.p616.n) h+='<p>Smaller and solar-only systems are quoted to suit your roof. Send your design, or tap another face to add panels.</p>';
     else h+='<p>Tap a package above to see it laid out on your roof.</p>';
-    pkgTxt='Fill my roof ('+cap+' panels)';
+    pkgTxt='Fill my roof ('+n+' panels shown, room for '+cap+')';
   } else {
     var p=PKG[mode];
     h='<small>Package</small><h3>'+p.name+'</h3><div class="amt">from '+money(p.price)+'<span>incl. GST · installed in Canterbury</span></div>'+
@@ -2210,10 +2231,10 @@ document.addEventListener('click',function(e){
   else if(a==='edit') startPick('edit');
   else if(a==='pick-cancel'){ picking=false; $('rp-pickbar').hidden=true; refresh(); }
   else if(a==='lines-outline' && lining){ var orr=lining.r; removeRoof(orr); refresh(); startDraw(); noteBar('Roof removed — click round the outside corners of the roof again, then draw its lines.'); }
-  else if(a==='clear'){ picking=false; $('rp-pickbar').hidden=true; stopLines(true); setErase(false); Object.keys(roofs).forEach(function(k){ map.removeLayer(roofs[k].layer); }); roofs={}; faces.forEach(function(f){ map.removeLayer(f.group); }); faces=[]; mode='max'; showParcel(null); var qh=$('rp-q-hint'); qh.textContent='Roof cleared. Press Find my roof and click your house, or draw it yourself.'; qh.style.color=''; qh.style.fontWeight=''; refresh(); }
+  else if(a==='clear'){ picking=false; $('rp-pickbar').hidden=true; stopLines(true); setErase(false); Object.keys(roofs).forEach(function(k){ map.removeLayer(roofs[k].layer); }); roofs={}; faces.forEach(function(f){ map.removeLayer(f.group); }); faces=[]; mode='max'; pick={}; showParcel(null); var qh=$('rp-q-hint'); qh.textContent='Roof cleared. Press Find my roof and click your house, or draw it yourself.'; qh.style.color=''; qh.style.fontWeight=''; refresh(); }
 });
 document.querySelector('.rp-modes').addEventListener('click',function(e){
-  var b=e.target.closest('button[data-mode]'); if(!b) return; mode=b.getAttribute('data-mode'); refresh(); if(mode!=='max') track('package');
+  var b=e.target.closest('button[data-mode]'); if(!b) return; mode=b.getAttribute('data-mode'); pick={}; refresh(); if(mode!=='max') track('package');
 });
 $('rp-faces').addEventListener('change',function(e){
   var card=e.target.closest('.rp-face'); if(!card) return; var f=faces.filter(function(x){ return String(x.id)===card.getAttribute('data-id'); })[0]; if(!f) return;
