@@ -1760,7 +1760,7 @@ function build(f){
   if(mode==='custom' && kept.length && !f.off){ var c=0; f.slots.forEach(function(sl,i){ if(c<kept.length && !slotBlocked(f,sl)){ pick[f.id+':'+i]=1; c++; } }); } // a re-laid face keeps its number of panels f.group.clearLayers();
   f.outline=L.polygon(f.pts,{color:'#e7c474',weight:2,fill:false,dashArray:'6 4',interactive:false}).addTo(f.group);
   var n=f.pts.length; if(!f.roof) L.polyline([f.pts[f.align%n],f.pts[(f.align+1)%n]],{color:'#e7c474',weight:5,opacity:.9,interactive:false}).addTo(f.group);
-  f.hit=L.polygon(f.pts,{stroke:false,fill:true,fillColor:'#e7c474',fillOpacity:f.off?0.22:0.02,interactive:true}).addTo(f.group);
+  f.hit=L.polygon(f.pts,{stroke:false,fill:true,fillColor:'#e7c474',fillOpacity:0.001,interactive:true}).addTo(f.group);
   f.hit.on('click',function(e){ if(picking && f.roof && roofs[f.roof]){ L.DomEvent.stopPropagation(e); pickDone(roofs[f.roof]); return; } if(drawing||erasing||measuring||tapping||lining) return; L.DomEvent.stopPropagation(e); toggleFace(f); });
   f.panels=L.layerGroup().addTo(f.group);
   f.lens=L.layerGroup().addTo(f.group); if(showLens || f.off || drawing || lining) edgeLabels(f.pts,f.lens,true,f.lineFace?-1:(f.roof?0:null));
