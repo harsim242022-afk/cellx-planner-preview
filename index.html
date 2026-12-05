@@ -1684,6 +1684,7 @@ function findRoof(ll,auto,info){
     var G={W:Wd,H:Ht,z:new Float32Array(Wd*Ht).fill(NaN)};
     D.cells.forEach(function(q){ var i=Math.floor(q[0]-E0), j=Math.floor(Ntop-q[1]); if(i>=0&&j>=0&&i<Wd&&j<Ht) G.z[j*Wd+i]=q[2]; });
     var loc=function(p){ var m=nztm(p.lat,p.lng); return [m[0]-E0-0.5, m[1]-(Ntop-0.5)]; }, clip=null, seed=[c[0]-E0-0.5, c[1]-(Ntop-0.5)];
+    var ll0=loc(ll);
     if(info && info.bld){ clip=info.bld.map(loc); seed=innerPoint(clip); }
     // no building outline yet (new build): keep to the section, so a house built hard up against the neighbour's isn't joined to it
     var secL= auto && info && info.parcel && info.parcel.length>2 ? info.parcel.map(loc) : null;
@@ -1700,10 +1701,18 @@ function findRoof(ll,auto,info){
       var ins=0, tot=0, ol2=res.outline, bx=[1e9,1e9,-1e9,-1e9]; ol2.forEach(function(p){ bx[0]=Math.min(bx[0],p[0]); bx[1]=Math.min(bx[1],p[1]); bx[2]=Math.max(bx[2],p[0]); bx[3]=Math.max(bx[3],p[1]); });
       for(var gx=bx[0];gx<=bx[2];gx+=0.5) for(var gy=bx[1];gy<=bx[3];gy+=0.5){ if(!inPoly([gx,gy],ol2)) continue; tot++; if(inPoly([gx,gy],sec)) ins++; }
       if(tot && ins<0.5*tot) res={err:'nothouse'}; }
+    if(sec && !res.err && tot && ins<0.8*tot){ // a fifth of the roof is over the boundary: a semi-detached or terraced neighbour joined on. Keep to this section if a whole house is left
+      var sd2=inPoly(seed,sec)?seed:[ll0[0],ll0[1]], rS=detectRoof(G,sd2,{seedR:inPoly(seed,sec)?6:22,clip:sec}), sS=shapeOf(rS);
+      if(!rS.err && sS.a>=60 && sS.h>=2.6) res=rS; }
+    if(window.__rpDbg) window.__rpRes={err:res.err,outline:res.outline,planes:res.planes,cellsUsed:res.cellsUsed};
     if(!res.err && auto){ // an address search must land on a house: a shed, fence, hedge or parked van is too small or too thin
       var oa=0, ol=res.outline, n9=ol.length; for(var i9=0;i9<n9;i9++){ var u9=ol[i9], v9=ol[(i9+1)%n9]; oa+=u9[0]*v9[1]-v9[0]*u9[1]; } oa=Math.abs(oa)/2;
       var per=0; for(i9=0;i9<n9;i9++) per+=Math.hypot(ol[(i9+1)%n9][0]-ol[i9][0],ol[(i9+1)%n9][1]-ol[i9][1]);
-      if(oa<45 || (per>0 && 2*oa/per<2.2)) res={err:'nothouse'}; } // 2*area/perimeter ~ half the width: under ~4.4 m wide is not a house
+      var inPl=0; (res.planes||[]).forEach(function(p){ inPl+=p.n; }); // a hedge or tree row is rough: hardly any of it lies on a flat roof plane
+      var pm=0, pd=0; (res.planes||[]).forEach(function(p){ pm+=p.n*p.deg; }); pm/=Math.max(1,inPl); (res.planes||[]).forEach(function(p){ pd+=p.n*Math.abs(p.deg-pm); }); pd/=Math.max(1,inPl);
+      var flat=0; (res.planes||[]).forEach(function(p){ if(p.deg<7) flat+=p.n; });
+      var rough= res.cellsUsed && inPl<0.88*res.cellsUsed && pd>3.5 && flat>0.15*inPl; // pitches all over the place and a ragged surface: trees, or a house still being built when the LiDAR was flown
+      if(oa<45 || (per>0 && 2*oa/per<2.2) || (res.cellsUsed && inPl<0.5*res.cellsUsed) || rough) res={err:'nothouse'}; } // 2*area/perimeter ~ half the width: under ~4.4 m wide is not a house
     if(res.err && auto){ $('rp-tapmsg').textContent='Click the middle of your house. The planner maps the roof from the LINZ LiDAR height survey.'; $('rp-q-hint').textContent= res.err==='nothouse' ? 'We couldn’t find a house in the LiDAR height survey at this address. It may have been flown before your house was built. Click the middle of your house on the map, or use Draw it myself.' : 'Your roof couldn’t be picked out automatically at that address. Click the middle of your house on the map and it will be mapped from the LiDAR.'; return; }
     if(res.err){ $('rp-tapmsg').textContent={nobuilding:'The LiDAR shows no building where you clicked. Click right on the roof — or if the house is newer than the LiDAR survey, use Hip, Gable or Trace by hand.',
       toobig:'That building is too big to map automatically (sheds, factories and joined buildings). Use Trace by hand instead.',
