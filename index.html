@@ -1690,10 +1690,13 @@ function findRoof(ll,auto,info){
     var res=detectRoof(G,seed,clip?{seedR:6,clip:clip}:{seedR:auto?22:4});
     if(pclip){ var rP=detectRoof(G,seed,{seedR:22,clip:pclip}), sP=shapeOf(rP), s0=shapeOf(res); // the section boundary can be newer or older than the LiDAR: only trust it if it leaves a whole house
       if(sP.a>=70 && sP.h>=2.8 && sP.a<0.85*s0.a) res=rP;
-      else if(!res.err){ var ins=0, tot=0, ol2=res.outline, bx=[1e9,1e9,-1e9,-1e9]; ol2.forEach(function(p){ bx[0]=Math.min(bx[0],p[0]); bx[1]=Math.min(bx[1],p[1]); bx[2]=Math.max(bx[2],p[0]); bx[3]=Math.max(bx[3],p[1]); });
-        for(var gx=bx[0];gx<=bx[2];gx+=0.5) for(var gy=bx[1];gy<=bx[3];gy+=0.5){ if(!inPoly([gx,gy],ol2)) continue; tot++; if(inPoly([gx,gy],pclip)) ins++; }
-        if(tot && ins<0.5*tot) res={err:'nothouse'}; } } // the roof the LiDAR shows is mostly on the next section: this house is newer than the survey
+      }
     if(res.err && clip) res=detectRoof(G,[c[0]-E0-0.5, c[1]-(Ntop-0.5)],{seedR:auto?22:4}); // outline older or newer than the LiDAR
+    var sec= auto && info && info.parcel && info.parcel.length>2 ? (pclip||info.parcel.map(loc)) : null;
+    if(sec && !res.err){ // the roof the LiDAR shows is mostly on the next section: this house is newer than the survey
+      var ins=0, tot=0, ol2=res.outline, bx=[1e9,1e9,-1e9,-1e9]; ol2.forEach(function(p){ bx[0]=Math.min(bx[0],p[0]); bx[1]=Math.min(bx[1],p[1]); bx[2]=Math.max(bx[2],p[0]); bx[3]=Math.max(bx[3],p[1]); });
+      for(var gx=bx[0];gx<=bx[2];gx+=0.5) for(var gy=bx[1];gy<=bx[3];gy+=0.5){ if(!inPoly([gx,gy],ol2)) continue; tot++; if(inPoly([gx,gy],sec)) ins++; }
+      if(tot && ins<0.5*tot) res={err:'nothouse'}; }
     if(!res.err && auto){ // an address search must land on a house: a shed, fence, hedge or parked van is too small or too thin
       var oa=0, ol=res.outline, n9=ol.length; for(var i9=0;i9<n9;i9++){ var u9=ol[i9], v9=ol[(i9+1)%n9]; oa+=u9[0]*v9[1]-v9[0]*u9[1]; } oa=Math.abs(oa)/2;
       var per=0; for(i9=0;i9<n9;i9++) per+=Math.hypot(ol[(i9+1)%n9][0]-ol[i9][0],ol[(i9+1)%n9][1]-ol[i9][1]);
