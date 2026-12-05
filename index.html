@@ -408,7 +408,7 @@ var lkey=B.getAttribute('data-linz-key')||''; if(lkey.indexOf('{{')>-1) lkey='';
 // Clear space kept to the roof edges (planning allowance, the installer confirms on site):
 //   eaves 400 mm (the LiDAR/photo outline includes the gutter), barge/gable edge 400 mm, ridge, hips and valleys 300 mm.
 var orientAll=null; // null = best fit per face, else 'portrait' or 'landscape' for every face
-var CFG={ maxRows:2, pw:1.134, ph:1.762, watts:440, gap:0.02, setback:0.3, clr:{eave:0.4, barge:0.4, line:0.3, edge:0.4}, yLo:1150, yHi:1350 };
+var CFG={ maxRows:2, pw:1.134, ph:1.762, watts:440, gap:0.02, setback:0.3, clr:{eave:0.6, barge:0.4, line:0.4, edge:0.4}, yLo:1150, yHi:1350 };
 var PKG={
   p616:{n:14,kw:'6.16',inv:'6 kW hybrid inverter',price:num(B.getAttribute('data-p-family')),name:'6.16 kW solar + 10.24 kWh battery'},
   p880:{n:20,kw:'8.80',inv:'8 kW hybrid inverter',price:num(B.getAttribute('data-p-highuse')),name:'8.80 kW solar + 10.24 kWh battery'}
@@ -546,6 +546,12 @@ function packAt(f,al,orient,rot){
           if(cnt>bN || (cnt===bN && dd<bD)){ bN=cnt; bD=dd; bR=[ra,rb,cc-run,cc-1]; } }
         run=0; } }
     if(bR && bN>=Math.max(2,0.5*best.length)){ var blk=[]; for(var ry=bR[0];ry<=bR[1];ry++) for(var cx2=bR[2];cx2<=bR[3];cx2++) blk.push([bestO[0]+cx2*(w+gx), bestO[1]+ry*(h+gy)]); best=blk; }
+  }
+  if(best.length){ // centre the array in the room it has, so the gap to the gutter, ridge and hips is even, not hard against one line
+    var fits=function(dx,dy){ for(var k=0;k<best.length;k++){ var q=best[k]; if(!clear(q[0]+dx,q[1]+dy,q[0]+dx+w,q[1]+dy+h)) return false; } return true; };
+    var room=function(ax,sg){ var t=0; while(t<4 && fits(ax?sg*(t+0.05):0, ax?0:sg*(t+0.05))) t+=0.05; return t; };
+    [slopeAlongY?0:1, slopeAlongY?1:0].forEach(function(ax){ var up=room(ax,1), dn=room(ax,-1), m=(up-dn)/2;
+      if(Math.abs(m)>0.02) best=best.map(function(q){ return ax?[q[0]+m,q[1]]:[q[0],q[1]+m]; }); });
   }
   return best.map(function(q){ var x=q[0],y=q[1], ri=Math.round((slopeAlongY?y-minY:x-minX)/(slopeAlongY?h+gy:w+gx)), ci=(slopeAlongY?x:y);
     return { row:ri, along:ci, ll:[[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map(back), centre:back([x+w/2,y+h/2]) }; });
