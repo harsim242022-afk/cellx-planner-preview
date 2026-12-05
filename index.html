@@ -1651,7 +1651,11 @@ function findRoof(ll,auto,info){
     if(info && info.bld){ clip=info.bld.map(loc); seed=innerPoint(clip); }
     var res=detectRoof(G,seed,clip?{seedR:6,clip:clip}:{seedR:auto?22:4});
     if(res.err && clip) res=detectRoof(G,[c[0]-E0-0.5, c[1]-(Ntop-0.5)],{seedR:auto?22:4}); // outline older or newer than the LiDAR
-    if(res.err && auto){ $('rp-tapmsg').textContent='Click the middle of your house. The planner maps the roof from the LINZ LiDAR height survey.'; $('rp-q-hint').textContent='Your roof couldn’t be picked out automatically at that address. Click the middle of your house on the map and it will be mapped from the LiDAR.'; return; }
+    if(!res.err && auto){ // an address search must land on a house: a shed, fence, hedge or parked van is too small or too thin
+      var oa=0, ol=res.outline, n9=ol.length; for(var i9=0;i9<n9;i9++){ var u9=ol[i9], v9=ol[(i9+1)%n9]; oa+=u9[0]*v9[1]-v9[0]*u9[1]; } oa=Math.abs(oa)/2;
+      var per=0; for(i9=0;i9<n9;i9++) per+=Math.hypot(ol[(i9+1)%n9][0]-ol[i9][0],ol[(i9+1)%n9][1]-ol[i9][1]);
+      if(oa<45 || (per>0 && 2*oa/per<2.2)) res={err:'nothouse'}; } // 2*area/perimeter ~ half the width: under ~4.4 m wide is not a house
+    if(res.err && auto){ $('rp-tapmsg').textContent='Click the middle of your house. The planner maps the roof from the LINZ LiDAR height survey.'; $('rp-q-hint').textContent= res.err==='nothouse' ? 'We couldn’t find a house in the LiDAR height survey at this address. It may have been flown before your house was built. Click the middle of your house on the map, or use Draw it myself.' : 'Your roof couldn’t be picked out automatically at that address. Click the middle of your house on the map and it will be mapped from the LiDAR.'; return; }
     if(res.err){ $('rp-tapmsg').textContent={nobuilding:'The LiDAR shows no building where you clicked. Click right on the roof — or if the house is newer than the LiDAR survey, use Hip, Gable or Trace by hand.',
       toobig:'That building is too big to map automatically (sheds, factories and joined buildings). Use Trace by hand instead.',
       small:'That looks too small to be a house roof. Click the middle of the house.'}[res.err] || 'The roof shape couldn’t be worked out from the LiDAR here. Use Hip, Gable or Trace by hand instead.'; return; }
