@@ -1685,14 +1685,16 @@ function findRoof(ll,auto,info){
     var loc=function(p){ var m=nztm(p.lat,p.lng); return [m[0]-E0-0.5, m[1]-(Ntop-0.5)]; }, clip=null, seed=[c[0]-E0-0.5, c[1]-(Ntop-0.5)];
     if(info && info.bld){ clip=info.bld.map(loc); seed=innerPoint(clip); }
     // no building outline yet (new build): keep to the section, so a house built hard up against the neighbour's isn't joined to it
-    var pclip= !clip && auto && info && info.parcel && info.parcel.length>2 ? info.parcel.map(loc) : null;
+    var secL= auto && info && info.parcel && info.parcel.length>2 ? info.parcel.map(loc) : null;
+    if(secL){ var pa=0; for(var q8=0;q8<secL.length;q8++){ var u8=secL[q8], v8=secL[(q8+1)%secL.length]; pa+=u8[0]*v8[1]-v8[0]*u8[1]; } if(Math.abs(pa)/2>2500) secL=null; } // a road or a farm, not a house section
+    var pclip= !clip ? secL : null;
     function shapeOf(r){ if(r.err) return {a:0,h:0}; var a=0,pe=0,o=r.outline,n=o.length; for(var i=0;i<n;i++){ var u=o[i],v=o[(i+1)%n]; a+=u[0]*v[1]-v[0]*u[1]; pe+=Math.hypot(v[0]-u[0],v[1]-u[1]); } a=Math.abs(a)/2; return {a:a,h:pe?2*a/pe:0}; }
     var res=detectRoof(G,seed,clip?{seedR:6,clip:clip}:{seedR:auto?22:4});
     if(pclip){ var rP=detectRoof(G,seed,{seedR:22,clip:pclip}), sP=shapeOf(rP), s0=shapeOf(res); // the section boundary can be newer or older than the LiDAR: only trust it if it leaves a whole house
       if(sP.a>=70 && sP.h>=2.8 && sP.a<0.85*s0.a) res=rP;
       }
     if(res.err && clip) res=detectRoof(G,[c[0]-E0-0.5, c[1]-(Ntop-0.5)],{seedR:auto?22:4}); // outline older or newer than the LiDAR
-    var sec= auto && info && info.parcel && info.parcel.length>2 ? (pclip||info.parcel.map(loc)) : null;
+    var sec=secL;
     if(sec && !res.err){ // the roof the LiDAR shows is mostly on the next section: this house is newer than the survey
       var ins=0, tot=0, ol2=res.outline, bx=[1e9,1e9,-1e9,-1e9]; ol2.forEach(function(p){ bx[0]=Math.min(bx[0],p[0]); bx[1]=Math.min(bx[1],p[1]); bx[2]=Math.max(bx[2],p[0]); bx[3]=Math.max(bx[3],p[1]); });
       for(var gx=bx[0];gx<=bx[2];gx+=0.5) for(var gy=bx[1];gy<=bx[3];gy+=0.5){ if(!inPoly([gx,gy],ol2)) continue; tot++; if(inPoly([gx,gy],sec)) ins++; }
