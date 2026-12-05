@@ -1667,6 +1667,7 @@ function innerPoint(poly){ // a point well inside a polygon, near its middle
 }
 function findDone(){ findBusy=false; if(findNext){ var n=findNext; findNext=null; findRoof(n[0],n[1],n[2]); return true; } return false; }
 function findRoof(ll,auto,info){
+  if(window.__rpDbg) window.__rpLast={ll:[ll.lng,ll.lat],parcel:info&&info.parcel?info.parcel.map(function(q){return [q.lng,q.lat];}):null,bld:info&&info.bld?[info.bld.map(function(q){return [q.lng,q.lat];})]:[]};
   if(findBusy){ findNext=[ll,auto,info]; return; }
   var have=Object.keys(roofs).map(function(k){ return roofs[k]; }).filter(function(r){ return r.mode==='lines' && insideRoof(r,ll); })[0];
   if(have){ $('rp-tapmsg').textContent='That roof is already mapped. Click another building, or press Cancel and click its faces to add panels.'; return; }
@@ -2445,6 +2446,7 @@ q.addEventListener('blur',function(){ setTimeout(closeList,150); });
 function mapReady(){ $('rp-add').disabled=false; document.querySelectorAll('[data-needs-map]').forEach(function(b){ b.disabled=false; }); }
 map.on('zoomend',function(){ if(map.getZoom()>=17 && $('rp-add').disabled){ mapReady(); $('rp-empty').hidden=true; refresh(); } });
 
+if(/[?&]dbg=1/.test(location.search)){ window.__rpDbg=1; window.__rp={get faces(){return faces;},get roofs(){return roofs;},map:map}; }
 refresh();
 })();
 </script>
