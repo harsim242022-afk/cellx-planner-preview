@@ -1686,8 +1686,11 @@ function findRoof(ll,auto,info){
     if(info && info.bld){ clip=info.bld.map(loc); seed=innerPoint(clip); }
     // no building outline yet (new build): keep to the section, so a house built hard up against the neighbour's isn't joined to it
     var pclip= !clip && auto && info && info.parcel && info.parcel.length>2 ? info.parcel.map(loc) : null;
-    var res=detectRoof(G,seed,clip?{seedR:6,clip:clip}:pclip?{seedR:22,clip:pclip}:{seedR:auto?22:4});
-    if(res.err && (clip||pclip)) res=detectRoof(G,[c[0]-E0-0.5, c[1]-(Ntop-0.5)],{seedR:auto?22:4}); // outline older or newer than the LiDAR
+    function shapeOf(r){ if(r.err) return {a:0,h:0}; var a=0,pe=0,o=r.outline,n=o.length; for(var i=0;i<n;i++){ var u=o[i],v=o[(i+1)%n]; a+=u[0]*v[1]-v[0]*u[1]; pe+=Math.hypot(v[0]-u[0],v[1]-u[1]); } a=Math.abs(a)/2; return {a:a,h:pe?2*a/pe:0}; }
+    var res=detectRoof(G,seed,clip?{seedR:6,clip:clip}:{seedR:auto?22:4});
+    if(pclip){ var rP=detectRoof(G,seed,{seedR:22,clip:pclip}), sP=shapeOf(rP), s0=shapeOf(res); // the section boundary can be newer or older than the LiDAR: only trust it if it leaves a whole house
+      if(sP.a>=70 && sP.h>=2.8 && sP.a<0.85*s0.a) res=rP; }
+    if(res.err && clip) res=detectRoof(G,[c[0]-E0-0.5, c[1]-(Ntop-0.5)],{seedR:auto?22:4}); // outline older or newer than the LiDAR
     if(!res.err && auto){ // an address search must land on a house: a shed, fence, hedge or parked van is too small or too thin
       var oa=0, ol=res.outline, n9=ol.length; for(var i9=0;i9<n9;i9++){ var u9=ol[i9], v9=ol[(i9+1)%n9]; oa+=u9[0]*v9[1]-v9[0]*u9[1]; } oa=Math.abs(oa)/2;
       var per=0; for(i9=0;i9<n9;i9++) per+=Math.hypot(ol[(i9+1)%n9][0]-ol[i9][0],ol[(i9+1)%n9][1]-ol[i9][1]);
