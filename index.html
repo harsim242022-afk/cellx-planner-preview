@@ -579,15 +579,18 @@ function slotBlocked(f,sl){
 function chosen(){
   var order=faces.slice().sort(function(a,b){ return factor(b)-factor(a); }), all=[], capTot=0;
   var quota={};
-  if(mode!=='max'){ // share the package between the sunny faces (within 5% of the sunniest), in proportion to their room, 2 rows each
+  if(mode!=='max'){ // pick the sunny faces with the most room, plus any same-direction face beside them; share the package between them, 2 rows each
     var on=order.filter(function(f){ return !f.off; }), top=on.length?factor(on[0]):0, N=PKG[mode].n;
     var freeN=function(f){ return f.slots.filter(function(sl){ return !slotBlocked(f,sl); }).length; };
-    var grp=on.filter(function(f){ return factor(f)>=top-0.05 && freeN(f)>=4; }), capG=0; grp.forEach(function(f){ capG+=freeN(f); });
-    if(grp.length>1 && capG>=N){
+    var cand=on.filter(function(f){ return factor(f)>=top-0.08 && freeN(f)>=4; }).sort(function(a,b){ return freeN(b)*factor(b)-freeN(a)*factor(a); });
+    var grp=[], capG=0; cand.forEach(function(f){ if(capG<N){ grp.push(f); capG+=freeN(f); } });
+    cand.forEach(function(f){ if(grp.indexOf(f)<0 && freeN(f)>=8 && grp.some(function(g){ return g.facing===f.facing; })){ grp.push(f); capG+=freeN(f); } });
+    if(grp.length && capG>=N){
       var tot=0; grp.forEach(function(f){ quota[f.id]=Math.min(freeN(f),Math.max(2,Math.round(N*freeN(f)/capG/2)*2)); tot+=quota[f.id]; });
       var big=grp.slice().sort(function(a,b){ return freeN(b)-freeN(a); });
-      for(var g=0; tot!==N && g<200; g++){ var f2=big[g%big.length];
+      for(var g=0; tot!==N && g<400; g++){ var f2=big[g%big.length];
         if(tot<N && quota[f2.id]<freeN(f2)){ quota[f2.id]++; tot++; } else if(tot>N && quota[f2.id]>2){ quota[f2.id]--; tot--; } }
+      on.forEach(function(f){ if(grp.indexOf(f)<0) quota[f.id]=0; });
       order=grp.concat(order.filter(function(f){ return grp.indexOf(f)<0; })); } }
   order.forEach(function(f){
     if(f.off) return;
@@ -1692,6 +1695,7 @@ function paint(sel){
   faces.forEach(function(f){
     f.panels.clearLayers();
     if(f.off) return; // no ghost panels on faces the customer hasn't chosen
+    if(mode!=='max' && !f.slots.some(function(_,i){ return on[f.id+':'+i]; })) return; // a package face with no panels shows nothing, not an empty grid
     f.slots.forEach(function(sl,i){
       var blocked=slotBlocked(f,sl), used=on[f.id+':'+i];
       var st= used ? {color:'#c9d6ea',weight:1,fillColor:'#13294d',fillOpacity:.92}
@@ -1712,7 +1716,7 @@ function paint(sel){
 }
 function faceFit(f){ return f.slots.filter(function(sl){ return !slotBlocked(f,sl); }).length; }
 var usedBy={};
-function faceInfo(f){ var cnt=faceFit(f), u=usedBy[f.id]||0; if(f.off) return cnt ? 'room for '+cnt : 'no room'; if(mode!=='max' && u<cnt) return u+' of '+cnt+' panels'; return cnt+' panel'+(cnt===1?'':'s'); }
+function faceInfo(f){ var cnt=faceFit(f), u=usedBy[f.id]||0; if(f.off) return cnt ? 'room for '+cnt : 'no room'; if(mode!=='max' && !u && cnt) return 'room for '+cnt+', not in this package'; if(mode!=='max' && u<cnt) return u+' of '+cnt+' panels'; return cnt+' panel'+(cnt===1?'':'s'); }
 var openAdj={};
 function faceCard(f){
   var ar=faceArea(f), cnt=faceFit(f), sun=Math.round(factor(f)*100);
