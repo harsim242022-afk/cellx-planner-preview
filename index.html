@@ -1779,7 +1779,9 @@ function findRoof(ll,auto,info){
     findBusy=true; $('rp-tapmsg').textContent='Lining the roof up with the photo…';
     return photoShift(V,segs).then(function(ps){
     if(findDone()) return;
-    if(!auto && ps.green>0.85 && res.noise>0.2){ $('rp-tapmsg').textContent='That looks like a tree, hedge or shade sail, not a roof. Click the middle of the house roof.'; return; }
+    window.__rpPs={green:ps.green,tex:ps.tex};
+    // leaves: mostly green AND rough-textured in the photo (green roofing is smooth), or green with a rough LiDAR surface
+    if(!auto && ((ps.green>0.85 && res.noise>0.2) || (ps.green>0.75 && ps.tex>3.0))){ $('rp-tapmsg').textContent='That looks like a tree, hedge or shade sail, not a roof. Click the middle of the house roof.'; return; }
     var sh=ps.s; if(sh[0]||sh[1]||ps.d) V=Mloc.map(function(p,k){ var dd=ps.d&&ps.d[k]||[0,0]; return nztmInv(E0+0.5+p[0]+sh[0]+dd[0], Ntop-0.5+p[1]+sh[1]+dd[1], ll); });
     if(pin){ map.removeLayer(pin); pin=null; }
     var pit=res.planes.map(function(q){ return q.deg; }).sort(function(a,b){ return a-b; });
@@ -1811,6 +1813,7 @@ function photoShift(V, segs){
     tiles.forEach(function(t){ cx.drawImage(t.im, t.tx*ts-x0, t.ty*ts-y0, ts, ts); });
     var d=cx.getImageData(0,0,Wd,Ht).data, n=Wd*Ht, g=new Float32Array(n), b=new Float32Array(n), e=new Float32Array(n), i,j,k;
     for(k=0;k<n;k++) g[k]=(d[4*k]+d[4*k+1]+d[4*k+2])/3;
+    var g0=g.slice(); // unblurred grey, for telling leaves (rough) from roofing (smooth)
     // blur about 0.15 m so roof texture fades and the roof's own edges stay
     var rad=Math.max(1,Math.round(0.12/mpp));
     for(var pass=0;pass<2;pass++){
@@ -1859,12 +1862,14 @@ function photoShift(V, segs){
       for(var v=0;v<nv;v++){ var nxp=Q[v][0]+xs[2*v], nyp=Q[v][1]+xs[2*v+1]; if(Math.hypot(nxp-Q0[v][0],nyp-Q0[v][1])*mpp<=1.2){ Q[v][0]=nxp; Q[v][1]=nyp; } }
     }
     // how much of the roof looks like leaves in the photo (a tree or hedge clicked by mistake)
-    var gn=0, gt=0; // the outline is the first ring of segs
+    var gn=0, gt=0, tx9=[]; // the outline is the first ring of segs
     var ring=[]; for(var si=0;si<segs.length;si++){ ring.push(Q[segs[si][0]]); if(segs[si][1]===segs[0][0]) break; }
     var bx0=1e9,by0=1e9,bx1=-1e9,by1=-1e9; ring.forEach(function(q){ bx0=Math.min(bx0,q[0]); by0=Math.min(by0,q[1]); bx1=Math.max(bx1,q[0]); by1=Math.max(by1,q[1]); });
     for(var yy=Math.max(0,Math.floor(by0)); yy<Math.min(Ht,by1); yy+=2) for(var xx=Math.max(0,Math.floor(bx0)); xx<Math.min(Wd,bx1); xx+=2){
-      if(!inPoly([xx,yy],ring)) continue; var o4=4*(yy*Wd+xx), R4=d[o4], G4=d[o4+1], B4=d[o4+2]; gt++; if((2*G4-R4-B4)/(R4+G4+B4+1)>0.08) gn++; }
-    return {green:gt?gn/gt:0, s:[gs[0]*mpp,-gs[1]*mpp], d:Q.map(function(q,v){ return [(q[0]-Q0[v][0])*mpp, -(q[1]-Q0[v][1])*mpp]; })}; // east, north in metres
+      if(!inPoly([xx,yy],ring)) continue; var o4=4*(yy*Wd+xx), R4=d[o4], G4=d[o4+1], B4=d[o4+2]; gt++; if((2*G4-R4-B4)/(R4+G4+B4+1)>0.08) gn++;
+      if(xx>0&&yy>0&&xx<Wd-1&&yy<Ht-1){ var c4=yy*Wd+xx, m9=0; for(var oy=-1;oy<=1;oy++) for(var ox=-1;ox<=1;ox++) m9+=g0[c4+oy*Wd+ox]; tx9.push(Math.abs(g0[c4]-m9/9)); } }
+    tx9.sort(function(a,b){ return a-b; });
+    return {green:gt?gn/gt:0, tex:tx9.length?tx9[tx9.length>>1]:0, s:[gs[0]*mpp,-gs[1]*mpp], d:Q.map(function(q,v){ return [(q[0]-Q0[v][0])*mpp, -(q[1]-Q0[v][1])*mpp]; })}; // east, north in metres
   }).catch(function(){ return {s:[0,0]}; });
 }
 // how far a found roof has been moved to sit on the photo; LiDAR still measures at the true spot
