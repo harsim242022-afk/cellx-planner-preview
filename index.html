@@ -863,7 +863,13 @@ function drawRoofLines(r){
   (r.faces||[]).forEach(function(f){ map.removeLayer(f.group); });
   faces=faces.filter(function(f){ return f.roof!==r.id; });
   if(r.layer) map.removeLayer(r.layer);
-  var sol=solveRoof(r); r.faces=[]; r.corners=r.outline.map(function(i){ return r.V[i]; }); r.dead=sol.dead;
+  var tw0=trueWarp(r), sol;
+  if(tw0){ // a roof slid onto the photo: work the faces out on the true LiDAR shape (so a slid line can't change them), then show them slid
+    var Vt=r.V.map(tw0.un), rt=Object.create(r); rt.V=Vt; sol=solveRoof(rt);
+    var back=function(p){ for(var k=0;k<Vt.length;k++) if(Math.abs(Vt[k].lat-p.lat)<2e-7 && Math.abs(Vt[k].lng-p.lng)<2e-7) return r.V[k]; return tw0.to(p); };
+    sol.faces.forEach(function(fc){ fc.pts=fc.pts.map(back); if(fc.cen) fc.cen=back(fc.cen); });
+  } else sol=solveRoof(r);
+  r.faces=[]; r.corners=r.outline.map(function(i){ return r.V[i]; }); r.dead=sol.dead;
   var P=proj(r.V[0].lat,r.V[0].lng);
   sol.faces.forEach(function(fc){
     var pv=null, bd=2.5, c0=P.to(fc.cen);
