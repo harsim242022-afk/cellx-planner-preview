@@ -1610,6 +1610,28 @@ function detectRoof(G, seed, opt){
       segsL=segsL.filter(function(sg){ return Math.hypot(sg[1][0]-sg[0][0],sg[1][1]-sg[0][1])>0.05; }); }
     return segsL;
   }
+  // 13. tidy the lines the way roofs are built: a ridge runs parallel to a wall and a hip or valley at 45 degrees to it.
+  //     Lines within 12 degrees of one of those directions are turned onto it by nudging their inside junctions
+  //     (never more than 0.6 m; points on the outline stay put).
+  if(opt.square!==false && segs.length){
+    var key=function(p){ return p[0].toFixed(2)+','+p[1].toFixed(2); }, J2={}, list=[];
+    segs.forEach(function(sg,si){ [0,1].forEach(function(e){ var k=key(sg[e]); if(!J2[k]){ J2[k]={p:[sg[e][0],sg[e][1]],o:[sg[e][0],sg[e][1]],ends:[],fixed:false}; list.push(J2[k]); } J2[k].ends.push([si,e]); }); });
+    list.forEach(function(j){ for(var e=0;e<outline.length;e++) if(segD(j.p,outline[e],outline[(e+1)%outline.length])<0.05){ j.fixed=true; break; } });
+    var SNP=12*Math.PI/180, dirs=[0,1,2,3].map(function(q){ return th+q*Math.PI/4; });
+    var tgt=segs.map(function(sg){ var dx=sg[1][0]-sg[0][0], dy=sg[1][1]-sg[0][1], L=Math.hypot(dx,dy); if(L<1.0) return null; var a=Math.atan2(dy,dx), best=null, bd=SNP;
+      dirs.forEach(function(d0){ var df=((a-d0)%Math.PI+1.5*Math.PI)%Math.PI-0.5*Math.PI; if(Math.abs(df)<bd){ bd=Math.abs(df); best=a-df; } }); return best==null?null:[Math.cos(best),Math.sin(best)]; });
+    var JE=function(sg,e){ return J2[key(sg[e])]; }, ends=segs.map(function(sg){ return [JE(sg,0),JE(sg,1)]; });
+    for(var itr=0;itr<40;itr++){ var acc=list.map(function(){ return [0,0,0]; });
+      segs.forEach(function(sg,si){ var u=tgt[si]; if(!u) return; var A=ends[si][0], B=ends[si][1], dx=B.p[0]-A.p[0], dy=B.p[1]-A.p[1], s=dx*u[0]+dy*u[1];
+        // where each end should be so the line points along u (projection of the other end onto the line through it)
+        var tB=[A.p[0]+u[0]*s, A.p[1]+u[1]*s], tA=[B.p[0]-u[0]*s, B.p[1]-u[1]*s];
+        if(!B.fixed){ var ib=list.indexOf(B); acc[ib][0]+=tB[0]; acc[ib][1]+=tB[1]; acc[ib][2]++; }
+        if(!A.fixed){ var ia=list.indexOf(A); acc[ia][0]+=tA[0]; acc[ia][1]+=tA[1]; acc[ia][2]++; } });
+      var mv=0; list.forEach(function(j,ji){ if(j.fixed||!acc[ji][2]) return; var nx=0.5*j.p[0]+0.5*acc[ji][0]/acc[ji][2], ny=0.5*j.p[1]+0.5*acc[ji][1]/acc[ji][2], ox=nx-j.o[0], oy=ny-j.o[1], od=Math.hypot(ox,oy);
+        if(od>0.6){ nx=j.o[0]+ox*0.6/od; ny=j.o[1]+oy*0.6/od; } mv=Math.max(mv,Math.hypot(nx-j.p[0],ny-j.p[1])); j.p=[nx,ny]; });
+      if(mv<0.002) break; }
+    segs=segs.map(function(sg,si){ return [ends[si][0].p.slice(), ends[si][1].p.slice()]; }).filter(function(sg){ return Math.hypot(sg[1][0]-sg[0][0],sg[1][1]-sg[0][1])>0.05; });
+  }
   return { outline:outline, lines:segs.map(function(sg){ return [[sg[0][0],sg[0][1]],[sg[1][0],sg[1][1]]]; }),
     planes:planes.map(function(p){ var g=Math.hypot(p.a,p.b); return {a:p.a,b:p.b,c:p.c,n:p.cells.length,deg:Math.atan(g)*180/Math.PI,az:(Math.atan2(-p.a,-p.b)*180/Math.PI+360)%360}; }),
     cellsUsed:cells.length, labels: opt.labels?Array.from(lab):undefined };
