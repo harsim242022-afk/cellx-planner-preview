@@ -1728,7 +1728,9 @@ function findRoof(ll,auto,info){
       var per=0; for(i9=0;i9<n9;i9++) per+=Math.hypot(ol[(i9+1)%n9][0]-ol[i9][0],ol[(i9+1)%n9][1]-ol[i9][1]);
       if(oa<45 || (per>0 && 2*oa/per<2.2)) res={err:'nothouse'}; } // 2*area/perimeter ~ half the width: under ~4.4 m wide is not a house
     if(!res.err) window.__rpNoise=res.noise;
-    if(!res.err && !auto && res.noise>0.42) res={err:'tree'}; // a tree, hedge or shade sail: its LiDAR heights are rough, a roof's are smooth
+    if(!res.err && !auto && res.noise>0.42) res={err:'tree'};
+    if(!res.err && !auto){ var ta=0, tp=0, to=res.outline; for(var t9=0;t9<to.length;t9++){ var t1=to[t9], t2=to[(t9+1)%to.length]; ta+=t1[0]*t2[1]-t2[0]*t1[1]; tp+=Math.hypot(t2[0]-t1[0],t2[1]-t1[1]); } ta=Math.abs(ta)/2;
+      if(tp>0 && 2*ta/tp<1.5 && ta<150) res={err:'tree'}; } // under about 3 m wide all along: a hedge, fence or tree row // a tree, hedge or shade sail: its LiDAR heights are rough, a roof's are smooth
     if(res.err && auto){ $('rp-tapmsg').textContent='Click the middle of your house. The planner maps the roof from the LINZ LiDAR height survey.'; $('rp-q-hint').textContent= res.err==='nothouse' ? 'We couldn’t find a house in the LiDAR height survey at this address. It may have been flown before your house was built. Click the middle of your house on the map, or use Draw it myself.' : 'Your roof couldn’t be picked out automatically at that address. Click the middle of your house on the map and it will be mapped from the LiDAR.'; return; }
     if(res.err){ $('rp-tapmsg').textContent={nobuilding:'The LiDAR shows no building where you clicked. Click right on the roof — or if the house is newer than the LiDAR survey, use Hip, Gable or Trace by hand.',
       toobig:'That building is too big to map automatically (sheds, factories and joined buildings). Use Trace by hand instead.',
@@ -1746,6 +1748,7 @@ function findRoof(ll,auto,info){
     findBusy=true; $('rp-tapmsg').textContent='Lining the roof up with the photo…';
     return photoShift(V,segs).then(function(ps){
     if(findDone()) return;
+    if(!auto && ps.green>0.85 && res.noise>0.2){ $('rp-tapmsg').textContent='That looks like a tree, hedge or shade sail, not a roof. Click the middle of the house roof.'; return; }
     var sh=ps.s; if(sh[0]||sh[1]||ps.d) V=Mloc.map(function(p,k){ var dd=ps.d&&ps.d[k]||[0,0]; return nztmInv(E0+0.5+p[0]+sh[0]+dd[0], Ntop-0.5+p[1]+sh[1]+dd[1], ll); });
     if(pin){ map.removeLayer(pin); pin=null; }
     var pit=res.planes.map(function(q){ return q.deg; }).sort(function(a,b){ return a-b; });
@@ -1824,7 +1827,13 @@ function photoShift(V, segs){
       var xs=new Float64Array(m2); for(c3=m2-1;c3>=0;c3--){ var sm=rv[c3]; for(c4=c3+1;c4<m2;c4++) sm-=M[c3][c4]*xs[c4]; xs[c3]=sm/M[c3][c3]; }
       for(var v=0;v<nv;v++){ var nxp=Q[v][0]+xs[2*v], nyp=Q[v][1]+xs[2*v+1]; if(Math.hypot(nxp-Q0[v][0],nyp-Q0[v][1])*mpp<=1.2){ Q[v][0]=nxp; Q[v][1]=nyp; } }
     }
-    return {s:[gs[0]*mpp,-gs[1]*mpp], d:Q.map(function(q,v){ return [(q[0]-Q0[v][0])*mpp, -(q[1]-Q0[v][1])*mpp]; })}; // east, north in metres
+    // how much of the roof looks like leaves in the photo (a tree or hedge clicked by mistake)
+    var gn=0, gt=0; // the outline is the first ring of segs
+    var ring=[]; for(var si=0;si<segs.length;si++){ ring.push(Q[segs[si][0]]); if(segs[si][1]===segs[0][0]) break; }
+    var bx0=1e9,by0=1e9,bx1=-1e9,by1=-1e9; ring.forEach(function(q){ bx0=Math.min(bx0,q[0]); by0=Math.min(by0,q[1]); bx1=Math.max(bx1,q[0]); by1=Math.max(by1,q[1]); });
+    for(var yy=Math.max(0,Math.floor(by0)); yy<Math.min(Ht,by1); yy+=2) for(var xx=Math.max(0,Math.floor(bx0)); xx<Math.min(Wd,bx1); xx+=2){
+      if(!inPoly([xx,yy],ring)) continue; var o4=4*(yy*Wd+xx), R4=d[o4], G4=d[o4+1], B4=d[o4+2]; gt++; if((2*G4-R4-B4)/(R4+G4+B4+1)>0.08) gn++; }
+    return {green:gt?gn/gt:0, s:[gs[0]*mpp,-gs[1]*mpp], d:Q.map(function(q,v){ return [(q[0]-Q0[v][0])*mpp, -(q[1]-Q0[v][1])*mpp]; })}; // east, north in metres
   }).catch(function(){ return {s:[0,0]}; });
 }
 // how far a found roof has been moved to sit on the photo; LiDAR still measures at the true spot
