@@ -1267,6 +1267,28 @@ function detectRoof(G, seed, opt){
   // give back the corner and eave cells the opening shaved off
   var add=[]; for(k=0;k<N;k++) if(!comp[k] && raw[k]){ var ci3=k%W, cj3=(k-ci3)/W; for(var dj2=-1;dj2<=1;dj2++) for(var di2=-1;di2<=1;di2++){ var a3=ci3+di2,b3=cj3+dj2; if(a3>=0&&a3<W&&b3>=0&&b3<H&&comp[b3*W+a3]){ add.push(k); dj2=2; break; } } }
   add.forEach(function(c){ comp[c]=1; });
+  // two houses joined by a carport, fence or garden wall: a stronger opening (5 x 5) splits them at the narrow neck.
+  // If it leaves two or more house-sized pieces, keep the piece under the click and give each joined cell to its nearest piece.
+  if(!opt.clip && opt.split===true){
+    var e2=new Uint8Array(N), R2=2; for(j=R2;j<H-R2;j++) for(i=R2;i<W-R2;i++){ k=j*W+i; if(!comp[k]) continue; var all2=true;
+      for(var y3=-R2;y3<=R2&&all2;y3++) for(var x3=-R2;x3<=R2;x3++){ if(!comp[k+y3*W+x3]){ all2=false; break; } } if(all2) e2[k]=1; }
+    var o2=new Uint8Array(N); for(k=0;k<N;k++) if(e2[k]){ var ci4=k%W, cj4=(k-ci4)/W; for(var y4=-R2;y4<=R2;y4++) for(var x4=-R2;x4<=R2;x4++){ var a4=ci4+x4, b4=cj4+y4; if(a4>=0&&a4<W&&b4>=0&&b4<H&&comp[b4*W+a4]) o2[b4*W+a4]=1; } }
+    var pl=new Int32Array(N).fill(-1), pcs=[];
+    for(k=0;k<N;k++) if(o2[k] && pl[k]<0){ var st4=[k], n4=0; pl[k]=pcs.length; while(st4.length){ var c4=st4.pop(); n4++; var cx4=c4%W, cy4=(c4-cx4)/W;
+        [cx4>0?c4-1:-1, cx4<W-1?c4+1:-1, cy4>0?c4-W:-1, cy4<H-1?c4+W:-1].forEach(function(q4){ if(q4>=0&&o2[q4]&&pl[q4]<0){ pl[q4]=pcs.length; st4.push(q4); } }); }
+      pcs.push(n4); }
+    var big=pcs.map(function(n5,ix){ return n5>=60?ix:-1; }).filter(function(ix){ return ix>=0; });
+    if(big.length>=2){
+      var own=new Int32Array(N).fill(-1), qq=[]; for(k=0;k<N;k++) if(pl[k]>=0 && pcs[pl[k]]>=60){ own[k]=pl[k]; qq.push(k); }
+      for(var h5=0;h5<qq.length;h5++){ var c5=qq[h5], cx5=c5%W, cy5=(c5-cx5)/W;
+        [cx5>0?c5-1:-1, cx5<W-1?c5+1:-1, cy5>0?c5-W:-1, cy5<H-1?c5+W:-1].forEach(function(q5){ if(q5>=0&&comp[q5]&&own[q5]<0){ own[q5]=own[c5]; qq.push(q5); } }); }
+      // the piece under the click: the one owning the cell nearest the seed
+      // only when the click is clearly on one of the houses (inside its solid core), never on the join between them
+      var bk=-1, sx6=Math.round(seed[0]), sy6=Math.round(-seed[1]);
+      if(sx6>=0&&sy6>=0&&sx6<W&&sy6<H){ var p6=pl[sy6*W+sx6]; if(p6>=0 && pcs[p6]>=60) bk=p6; }
+      if(bk>=0){ var cut=0; for(k=0;k<N;k++) if(comp[k] && own[k]!==bk){ comp[k]=0; cut++; } if(cut) opt._split=true; }
+    }
+  }
   var cells=[]; for(k=0;k<N;k++) if(comp[k]) cells.push(k);
   if(cells.length<12) return {err:'small'};
   // 3. least-squares plane through a set of cells: z = a*x + b*y + c
@@ -1635,7 +1657,7 @@ function detectRoof(G, seed, opt){
   }
   return { outline:outline, lines:segs.map(function(sg){ return [[sg[0][0],sg[0][1]],[sg[1][0],sg[1][1]]]; }),
     planes:planes.map(function(p){ var g=Math.hypot(p.a,p.b); return {a:p.a,b:p.b,c:p.c,n:p.cells.length,deg:Math.atan(g)*180/Math.PI,az:(Math.atan2(-p.a,-p.b)*180/Math.PI+360)%360}; }),
-    cellsUsed:cells.length, noise:NOISE, labels: opt.labels?Array.from(lab):undefined };
+    cellsUsed:cells.length, noise:NOISE, split:!!opt._split, labels: opt.labels?Array.from(lab):undefined };
 }
 /* ---------- Find my roof: outline, ridges, hips and valleys straight from the LiDAR ---------- */
 function nztmInv(E,N,near){ // NZTM -> lat/lng by Newton steps on the forward formula (converges to < 1 mm in 3 steps)
@@ -1713,7 +1735,10 @@ function findRoof(ll,auto,info){
     if(secL){ var pa=0; for(var q8=0;q8<secL.length;q8++){ var u8=secL[q8], v8=secL[(q8+1)%secL.length]; pa+=u8[0]*v8[1]-v8[0]*u8[1]; } if(Math.abs(pa)/2>2500) secL=null; } // a road or a farm, not a house section
     var pclip= !clip ? secL : null;
     function shapeOf(r){ if(r.err) return {a:0,h:0}; var a=0,pe=0,o=r.outline,n=o.length; for(var i=0;i<n;i++){ var u=o[i],v=o[(i+1)%n]; a+=u[0]*v[1]-v[0]*u[1]; pe+=Math.hypot(v[0]-u[0],v[1]-u[1]); } a=Math.abs(a)/2; return {a:a,h:pe?2*a/pe:0}; }
-    var res=detectRoof(G,seed,clip?{seedR:6,clip:clip}:{seedR:auto?22:4});
+    var res=detectRoof(G,seed,clip?{seedR:6,clip:clip}:{seedR:auto?22:4,split:!auto}); // split joined houses only on a click, where we know which one is meant
+    if(res.split || res.err){ // split from a joined neighbour: if that went wrong, or the whole thing is a tree row, go by the unsplit read
+      var rN=detectRoof(G,seed,clip?{seedR:6,clip:clip,split:false}:{seedR:auto?22:4,split:false});
+      if(res.err && !rN.err) res=rN; else if(!res.err && !rN.err) res.noise=Math.max(res.noise,rN.noise); }
     if(pclip){ var rP=detectRoof(G,seed,{seedR:22,clip:pclip}), sP=shapeOf(rP), s0=shapeOf(res); // the section boundary can be newer or older than the LiDAR: only trust it if it leaves a whole house
       if(sP.a>=70 && sP.h>=2.8 && sP.a<0.85*s0.a) res=rP;
       }
@@ -1848,7 +1873,7 @@ function trueWarp(r){
   var P=proj(r.V[0].lat,r.V[0].lng), sh=r.shift||[0,0], D=[], T=[], dv=[];
   r.V.forEach(function(v,k){ var d=r.dv[k]; if(!d) return; var m=P.to(v); D.push(m); T.push([m[0]-sh[0]-d[0], m[1]-sh[1]-d[1]]); dv.push(d); });
   if(!dv.length) return null;
-  function idw(list,m){ var sx=0,sy=0,sw=0; for(var k=0;k<list.length;k++){ var w=1/(Math.pow(m[0]-list[k][0],2)+Math.pow(m[1]-list[k][1],2)+0.04); sx+=w*dv[k][0]; sy+=w*dv[k][1]; sw+=w; } return [sx/sw, sy/sw]; }
+  function idw(list,m){ var sx=0,sy=0,sw=0; for(var k=0;k<list.length;k++){ if(Math.abs(m[0]-list[k][0])<0.02 && Math.abs(m[1]-list[k][1])<0.02) return dv[k]; var w=1/(Math.pow(m[0]-list[k][0],2)+Math.pow(m[1]-list[k][1],2)+0.0001); sx+=w*dv[k][0]; sy+=w*dv[k][1]; sw+=w; } return [sx/sw, sy/sw]; }
   return { un:function(ll){ var m=P.to(ll), d=idw(D,m); return P.from([m[0]-sh[0]-d[0], m[1]-sh[1]-d[1]]); },
            to:function(ll){ var m=P.to(ll), d=idw(T,m); return P.from([m[0]+sh[0]+d[0], m[1]+sh[1]+d[1]]); } };
 }
