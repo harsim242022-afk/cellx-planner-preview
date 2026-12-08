@@ -492,11 +492,12 @@ var showLens=false, faces=[], mode='max', pick={}, tappedOnce=false, drawing=nul
 
 // Pack panels onto one roof face for one edge alignment, panel orientation and extra angle.
 function packAt(f,al,orient,rot){
-  var P=proj(f.pts[0].lat,f.pts[0].lng), pts=f.pts.map(P.to), n=pts.length;
+  var rr=f.roof&&roofs[f.roof], tw=trueWarp(rr); // a roof drawn onto a leaning photo: lay panels out on its true LiDAR shape
+  var P=proj(f.pts[0].lat,f.pts[0].lng), pts=f.pts.map(function(q){ return P.to(tw?tw.un(q):q); }), n=pts.length;
   var a=pts[al%n], b=pts[(al+1)%n], th=Math.atan2(b[1]-a[1],b[0]-a[0])+rot*Math.PI/180;
   var c=Math.cos(-th), s=Math.sin(-th), c2=Math.cos(th), s2=Math.sin(th);
   var R=pts.map(function(p){ return [p[0]*c-p[1]*s, p[0]*s+p[1]*c]; });
-  function back(p){ return P.from([p[0]*c2-p[1]*s2, p[0]*s2+p[1]*c2]); }
+  function back(p){ var q=P.from([p[0]*c2-p[1]*s2, p[0]*s2+p[1]*c2]); return tw?tw.to(q):q; }
   var az=DIRS.indexOf(f.facing)*45*Math.PI/180, fx=Math.sin(az), fy=Math.cos(az);
   var slopeAlongY=Math.abs(fx*s+fy*c) >= Math.abs(fx*c-fy*s);
   var cosP=Math.cos(f.pitch*Math.PI/180);
@@ -504,7 +505,7 @@ function packAt(f,al,orient,rot){
   if(slopeAlongY){ h*=cosP; gy*=cosP; } else { w*=cosP; gx*=cosP; }
   var cl=pts.map(function(_,e){ return f.kinds ? (CFG.clr[f.kinds[e]]||CFG.clr.edge) : CFG.clr.edge; }), sb=Math.min.apply(null,cl), minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9;
   // every ridge/hip line drawn on the roof is an obstacle too, even one that doesn't close a face
-  var OB=(f.obst||[]).map(function(sg){ var p=P.to(sg[0]), q=P.to(sg[1]); return [[p[0]*c-p[1]*s, p[0]*s+p[1]*c],[q[0]*c-q[1]*s, q[0]*s+q[1]*c]]; });
+  var OB=(f.obst||[]).map(function(sg){ var p=P.to(tw?tw.un(sg[0]):sg[0]), q=P.to(tw?tw.un(sg[1]):sg[1]); return [[p[0]*c-p[1]*s, p[0]*s+p[1]*c],[q[0]*c-q[1]*s, q[0]*s+q[1]*c]]; });
   function segHitsRect(a,b,x0,y0,x1,y1){ var t0=0,t1=1,dx=b[0]-a[0],dy=b[1]-a[1],P4=[-dx,dx,-dy,dy],Q4=[a[0]-x0,x1-a[0],a[1]-y0,y1-a[1]];
     for(var m=0;m<4;m++){ if(P4[m]===0){ if(Q4[m]<0) return false; } else { var t=Q4[m]/P4[m]; if(P4[m]<0){ if(t>t1) return false; if(t>t0) t0=t; } else { if(t<t0) return false; if(t<t1) t1=t; } } } return true; }
   function clear(x0,y0,x1,y1){ // panel inside the face and far enough from every edge
@@ -1634,7 +1635,7 @@ function detectRoof(G, seed, opt){
   }
   return { outline:outline, lines:segs.map(function(sg){ return [[sg[0][0],sg[0][1]],[sg[1][0],sg[1][1]]]; }),
     planes:planes.map(function(p){ var g=Math.hypot(p.a,p.b); return {a:p.a,b:p.b,c:p.c,n:p.cells.length,deg:Math.atan(g)*180/Math.PI,az:(Math.atan2(-p.a,-p.b)*180/Math.PI+360)%360}; }),
-    cellsUsed:cells.length, labels: opt.labels?Array.from(lab):undefined };
+    cellsUsed:cells.length, noise:NOISE, labels: opt.labels?Array.from(lab):undefined };
 }
 /* ---------- Find my roof: outline, ridges, hips and valleys straight from the LiDAR ---------- */
 function nztmInv(E,N,near){ // NZTM -> lat/lng by Newton steps on the forward formula (converges to < 1 mm in 3 steps)
@@ -1726,10 +1727,13 @@ function findRoof(ll,auto,info){
       var oa=0, ol=res.outline, n9=ol.length; for(var i9=0;i9<n9;i9++){ var u9=ol[i9], v9=ol[(i9+1)%n9]; oa+=u9[0]*v9[1]-v9[0]*u9[1]; } oa=Math.abs(oa)/2;
       var per=0; for(i9=0;i9<n9;i9++) per+=Math.hypot(ol[(i9+1)%n9][0]-ol[i9][0],ol[(i9+1)%n9][1]-ol[i9][1]);
       if(oa<45 || (per>0 && 2*oa/per<2.2)) res={err:'nothouse'}; } // 2*area/perimeter ~ half the width: under ~4.4 m wide is not a house
+    if(!res.err) window.__rpNoise=res.noise;
+    if(!res.err && !auto && res.noise>0.42) res={err:'tree'}; // a tree, hedge or shade sail: its LiDAR heights are rough, a roof's are smooth
     if(res.err && auto){ $('rp-tapmsg').textContent='Click the middle of your house. The planner maps the roof from the LINZ LiDAR height survey.'; $('rp-q-hint').textContent= res.err==='nothouse' ? 'We couldn’t find a house in the LiDAR height survey at this address. It may have been flown before your house was built. Click the middle of your house on the map, or use Draw it myself.' : 'Your roof couldn’t be picked out automatically at that address. Click the middle of your house on the map and it will be mapped from the LiDAR.'; return; }
     if(res.err){ $('rp-tapmsg').textContent={nobuilding:'The LiDAR shows no building where you clicked. Click right on the roof — or if the house is newer than the LiDAR survey, use Hip, Gable or Trace by hand.',
       toobig:'That building is too big to map automatically (sheds, factories and joined buildings). Use Trace by hand instead.',
-      small:'That looks too small to be a house roof. Click the middle of the house.'}[res.err] || 'The roof shape couldn’t be worked out from the LiDAR here. Use Hip, Gable or Trace by hand instead.'; return; }
+      small:'That looks too small to be a house roof. Click the middle of the house.',
+      tree:'That looks like a tree, hedge or shade sail, not a roof. Click the middle of the house roof.'}[res.err] || 'The roof shape couldn’t be worked out from the LiDAR here. Use Hip, Gable or Trace by hand instead.'; return; }
     var toLL=function(p){ return nztmInv(E0+0.5+p[0], Ntop-0.5+p[1], ll); };
     var V=[], outline=[], lines=[], Mloc=[];
     function vid(p){ for(var k=0;k<Mloc.length;k++) if(Math.hypot(Mloc[k][0]-p[0],Mloc[k][1]-p[1])<0.15) return k; Mloc.push(p); V.push(toLL(p)); return V.length-1; }
@@ -1738,21 +1742,106 @@ function findRoof(ll,auto,info){
     // a line ending part-way along a gutter becomes a point on the outline
     Mloc.forEach(function(p,k){ if(outline.indexOf(k)>-1) return; for(var e=0;e<outline.length;e++){ var A=Mloc[outline[e]], Bq=Mloc[outline[(e+1)%outline.length]];
       if(segDist(p,A,Bq)<0.15){ outline.splice(e+1,0,k); break; } } });
+    var segs=outline.map(function(k,e){ return [k,outline[(e+1)%outline.length]]; }).concat(lines);
+    findBusy=true; $('rp-tapmsg').textContent='Lining the roof up with the photo…';
+    return photoShift(V,segs).then(function(ps){
+    if(findDone()) return;
+    var sh=ps.s; if(sh[0]||sh[1]||ps.d) V=Mloc.map(function(p,k){ var dd=ps.d&&ps.d[k]||[0,0]; return nztmInv(E0+0.5+p[0]+sh[0]+dd[0], Ntop-0.5+p[1]+sh[1]+dd[1], ll); });
     if(pin){ map.removeLayer(pin); pin=null; }
     var pit=res.planes.map(function(q){ return q.deg; }).sort(function(a,b){ return a-b; });
-    var r={id:'R'+(++roofSeq), type:'custom', pitch:Math.max(1,Math.round(pit[pit.length>>1]||25)), faces:[], V:V, outline:outline, lines:lines, mode:'lines', hist:[], auto:true, shift:[0,0]};
+    var r={id:'R'+(++roofSeq), type:'custom', pitch:Math.max(1,Math.round(pit[pit.length>>1]||25)), faces:[], V:V, outline:outline, lines:lines, mode:'lines', hist:[], auto:true, shift:[sh[0],sh[1]], dv:ps.d||null};
     roofs[r.id]=r; track('roof'); track('autoroof');
     r.autoPick=true; r.wasAuto=!!auto;
     stopTap(); drawRoof(r); refresh();
     map.fitBounds(L.latLngBounds(r.outline.map(function(i){ return r.V[i]; })),{maxZoom:21,paddingTopLeft:[40,($('rp-start').offsetHeight||50)+46],paddingBottomRight:[40,64]});
     noteBar('Found your roof. Measuring each face from the LiDAR…');
     setTimeout(function(){ pickCheck(r.id,'soft'); },7000); setTimeout(function(){ pickCheck(r.id,true); },25000);
+    });
   }).catch(function(e){ if(findDone()) return; if(window.console) console.error('Find my roof:',e); $('rp-tapmsg').textContent='The LiDAR height data couldn’t be loaded just now. Try again, or use Hip, Gable or Trace by hand.'; });
+}
+// Snap a found roof onto the photo it is drawn on. The LiDAR puts the roof where it really is, but an aerial photo
+// shows a roof leaning 0.5-3 m away from that spot (it was taken from an angle, or the photo is slightly out of place).
+// Read the photo around the roof, find its edges, and slide the drawing to where its lines sit on the most edge.
+function photoShift(V, segs){
+  if(!imgLayer || !window.Promise) return Promise.resolve({s:[0,0]});
+  var zt=Math.min(20, imgLayer.options.maxNativeZoom||20), ts=imgLayer.getTileSize().x, lat=V[0].lat;
+  var mpp=40075016.686*Math.cos(lat*Math.PI/180)/(ts*Math.pow(2,zt)), MAX=3.0, R=Math.ceil(MAX/mpp)+6;
+  var P=V.map(function(v){ return map.project(v,zt); }), x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  P.forEach(function(p){ x0=Math.min(x0,p.x); y0=Math.min(y0,p.y); x1=Math.max(x1,p.x); y1=Math.max(y1,p.y); });
+  x0=Math.floor(x0-R); y0=Math.floor(y0-R); var Wd=Math.ceil(x1+R)-x0, Ht=Math.ceil(y1+R)-y0; if(Wd*Ht>1600*1600) return Promise.resolve({s:[0,0]});
+  var jobs=[];
+  for(var tx=Math.floor(x0/ts); tx<=Math.floor((x0+Wd)/ts); tx++) for(var ty=Math.floor(y0/ts); ty<=Math.floor((y0+Ht)/ts); ty++)
+    (function(tx,ty){ jobs.push(loadTile(imgLayer.getTileUrl({x:tx,y:ty,z:zt})).then(function(im){ return {im:im,tx:tx,ty:ty}; })); })(tx,ty);
+  return Promise.all(jobs).then(function(tiles){
+    var cv=document.createElement('canvas'); cv.width=Wd; cv.height=Ht; var cx=cv.getContext('2d');
+    tiles.forEach(function(t){ cx.drawImage(t.im, t.tx*ts-x0, t.ty*ts-y0, ts, ts); });
+    var d=cx.getImageData(0,0,Wd,Ht).data, n=Wd*Ht, g=new Float32Array(n), b=new Float32Array(n), e=new Float32Array(n), i,j,k;
+    for(k=0;k<n;k++) g[k]=(d[4*k]+d[4*k+1]+d[4*k+2])/3;
+    // blur about 0.15 m so roof texture fades and the roof's own edges stay
+    var rad=Math.max(1,Math.round(0.12/mpp));
+    for(var pass=0;pass<2;pass++){
+      for(j=0;j<Ht;j++){ var s=0,c=0; for(i=-rad;i<Wd;i++){ if(i+rad<Wd){ s+=g[j*Wd+i+rad]; c++; } if(i-rad-1>=0){ s-=g[j*Wd+i-rad-1]; c--; } if(i>=0) b[j*Wd+i]=s/c; } }
+      for(i=0;i<Wd;i++){ var s2=0,c2=0; for(j=-rad;j<Ht;j++){ if(j+rad<Ht){ s2+=b[(j+rad)*Wd+i]; c2++; } if(j-rad-1>=0){ s2-=b[(j-rad-1)*Wd+i]; c2--; } if(j>=0) g[j*Wd+i]=s2/c2; } }
+    }
+    for(j=1;j<Ht-1;j++) for(i=1;i<Wd-1;i++){ k=j*Wd+i;
+      var gx=g[k-Wd+1]+2*g[k+1]+g[k+Wd+1]-g[k-Wd-1]-2*g[k-1]-g[k+Wd-1], gy=g[k+Wd-1]+2*g[k+Wd]+g[k+Wd+1]-g[k-Wd-1]-2*g[k-Wd]-g[k-Wd+1]; e[k]=Math.hypot(gx,gy); }
+    var pts=[]; segs.forEach(function(sg){ var A=P[sg[0]], B=P[sg[1]], L=Math.hypot(B.x-A.x,B.y-A.y)*mpp, m=Math.max(2,Math.floor(L/0.1));
+      for(var q=0;q<m;q++){ var t=0.05+0.9*q/(m-1); pts.push([A.x+(B.x-A.x)*t-x0, A.y+(B.y-A.y)*t-y0]); } });
+    if(pts.length<20) return {s:[0,0]};
+    function at(x,y){ var i0=Math.floor(x), j0=Math.floor(y); if(i0<0||j0<0||i0>=Wd-1||j0>=Ht-1) return 0; var fx=x-i0, fy=y-j0, k0=j0*Wd+i0;
+      return e[k0]*(1-fx)*(1-fy)+e[k0+1]*fx*(1-fy)+e[k0+Wd]*(1-fx)*fy+e[k0+Wd+1]*fx*fy; }
+    function score(dx,dy){ var s=0; for(var q=0;q<pts.length;q++) s+=at(pts[q][0]+dx,pts[q][1]+dy); return s/pts.length; }
+    var st=0.15/mpp, lim=MAX/mpp, s0=score(0,0), best=[s0,0,0];
+    for(var dx=-lim;dx<=lim+1e-6;dx+=st) for(var dy=-lim;dy<=lim+1e-6;dy+=st){ if(dx*dx+dy*dy>lim*lim) continue; var sc=score(dx,dy); if(sc>best[0]) best=[sc,dx,dy]; }
+    for(var f=0;f<2;f++){ var st2=st/(3*(f+1)), b0=best.slice(); for(var ex=-2;ex<=2;ex++) for(var ey=-2;ey<=2;ey++){ var sc2=score(b0[1]+ex*st2,b0[2]+ey*st2); if(sc2>best[0]) best=[sc2,b0[1]+ex*st2,b0[2]+ey*st2]; } }
+    var gs= best[0]>1.08*s0 ? [best[1],best[2]] : [0,0];
+    // then slide each line across onto the roof line beside it (ridges lean further than gutters), keeping every line's direction
+    var nv=P.length, Q=P.map(function(p){ return [p.x-x0+gs[0], p.y-y0+gs[1]]; }), Q0=Q.map(function(q){ return q.slice(); });
+    var gX=new Float32Array(n), gY=new Float32Array(n);
+    for(j=1;j<Ht-1;j++) for(i=1;i<Wd-1;i++){ k=j*Wd+i; gX[k]=g[k-Wd+1]+2*g[k+1]+g[k+Wd+1]-g[k-Wd-1]-2*g[k-1]-g[k+Wd-1]; gY[k]=g[k+Wd-1]+2*g[k+Wd]+g[k+Wd+1]-g[k-Wd-1]-2*g[k-Wd]-g[k-Wd+1]; }
+    function bil(A,x,y){ var i0=Math.floor(x), j0=Math.floor(y); if(i0<0||j0<0||i0>=Wd-1||j0>=Ht-1) return 0; var fx=x-i0, fy=y-j0, k0=j0*Wd+i0;
+      return A[k0]*(1-fx)*(1-fy)+A[k0+1]*fx*(1-fy)+A[k0+Wd]*(1-fx)*fy+A[k0+Wd+1]*fx*fy; }
+    var RNG=1.0/mpp, OS=0.05/mpp, no=Math.round(2*RNG/OS)+1;
+    for(var it=0;it<3;it++){
+      var prof=segs.map(function(sg){ var A=Q[sg[0]], B=Q[sg[1]], L=Math.hypot(B[0]-A[0],B[1]-A[1]); if(L*mpp<0.8) return null;
+        var ux=(B[0]-A[0])/L, uy=(B[1]-A[1])/L, nx=-uy, ny=ux, acc=new Float32Array(no), cnt=0;
+        for(var t=0.25/mpp; t<=L-0.24/mpp; t+=0.2/mpp){ cnt++; var cx0=A[0]+ux*t, cy0=A[1]+uy*t;
+          for(var o=0;o<no;o++){ var d=-RNG+o*OS, xx=cx0+nx*d, yy=cy0+ny*d; acc[o]+=Math.abs(bil(gX,xx,yy)*nx+bil(gY,xx,yy)*ny); } }
+        if(!cnt) return null; var mx=0, km=0; for(var o2=0;o2<no;o2++){ acc[o2]/=cnt; if(acc[o2]>mx){ mx=acc[o2]; km=o2; } }
+        var srt=Array.prototype.slice.call(acc).sort(function(a2,b2){ return a2-b2; });
+        return {n:[nx,ny], L:L*mpp, pk:mx, d:-RNG+km*OS, med:srt[srt.length>>1]}; });
+      var pks=prof.filter(Boolean).map(function(q){ return q.pk; }).sort(function(a2,b2){ return a2-b2; }), ref=pks.length?pks[pks.length>>1]:1;
+      var m2=2*nv, M=[], rv=new Float64Array(m2); for(i=0;i<m2;i++){ M.push(new Float64Array(m2)); M[i][i]=0.05; }
+      var add=function(ix,cf,val,w){ for(var a1=0;a1<ix.length;a1++){ rv[ix[a1]]+=w*cf[a1]*val; for(var b1=0;b1<ix.length;b1++) M[ix[a1]][ix[b1]]+=w*cf[a1]*cf[b1]; } };
+      segs.forEach(function(sg,si){ var pr=prof[si]; if(!pr) return; var a5=sg[0], b5=sg[1], nx=pr.n[0], ny=pr.n[1];
+        add([2*a5,2*a5+1,2*b5,2*b5+1],[-nx,-ny,nx,ny],0,4*pr.L);
+        if(pr.pk<0.6*ref || pr.pk<1.3*pr.med) return; // no clear roof line in the photo here
+        add([2*a5,2*a5+1],[nx,ny],pr.d,pr.L); add([2*b5,2*b5+1],[nx,ny],pr.d,pr.L); });
+      // solve M x = rv (Gaussian elimination; at most a few hundred unknowns)
+      for(var c3=0;c3<m2;c3++){ var piv=c3; for(var r3=c3+1;r3<m2;r3++) if(Math.abs(M[r3][c3])>Math.abs(M[piv][c3])) piv=r3;
+        var tm=M[c3]; M[c3]=M[piv]; M[piv]=tm; var tv=rv[c3]; rv[c3]=rv[piv]; rv[piv]=tv;
+        for(r3=c3+1;r3<m2;r3++){ var fct=M[r3][c3]/M[c3][c3]; if(!fct) continue; for(var c4=c3;c4<m2;c4++) M[r3][c4]-=fct*M[c3][c4]; rv[r3]-=fct*rv[c3]; } }
+      var xs=new Float64Array(m2); for(c3=m2-1;c3>=0;c3--){ var sm=rv[c3]; for(c4=c3+1;c4<m2;c4++) sm-=M[c3][c4]*xs[c4]; xs[c3]=sm/M[c3][c3]; }
+      for(var v=0;v<nv;v++){ var nxp=Q[v][0]+xs[2*v], nyp=Q[v][1]+xs[2*v+1]; if(Math.hypot(nxp-Q0[v][0],nyp-Q0[v][1])*mpp<=1.2){ Q[v][0]=nxp; Q[v][1]=nyp; } }
+    }
+    return {s:[gs[0]*mpp,-gs[1]*mpp], d:Q.map(function(q,v){ return [(q[0]-Q0[v][0])*mpp, -(q[1]-Q0[v][1])*mpp]; })}; // east, north in metres
+  }).catch(function(){ return {s:[0,0]}; });
 }
 // how far a found roof has been moved to sit on the photo; LiDAR still measures at the true spot
 function lidarPts(f){
-  var r=f.roof&&roofs[f.roof]; if(!r||!r.shift||(!r.shift[0]&&!r.shift[1])) return f.pts;
+  var r=f.roof&&roofs[f.roof], tw=trueWarp(r); if(tw) return f.pts.map(tw.un);
+  if(!r||!r.shift||(!r.shift[0]&&!r.shift[1])) return f.pts;
   var P=proj(f.pts[0].lat,f.pts[0].lng); return f.pts.map(function(p){ var m=P.to(p); return P.from([m[0]-r.shift[0],m[1]-r.shift[1]]); });
+}
+// display <-> true position of a roof that was slid onto the photo: the whole roof by r.shift, and each corner a little more (r.dv)
+function trueWarp(r){
+  if(!r || !r.dv) return null;
+  var P=proj(r.V[0].lat,r.V[0].lng), sh=r.shift||[0,0], D=[], T=[], dv=[];
+  r.V.forEach(function(v,k){ var d=r.dv[k]; if(!d) return; var m=P.to(v); D.push(m); T.push([m[0]-sh[0]-d[0], m[1]-sh[1]-d[1]]); dv.push(d); });
+  if(!dv.length) return null;
+  function idw(list,m){ var sx=0,sy=0,sw=0; for(var k=0;k<list.length;k++){ var w=1/(Math.pow(m[0]-list[k][0],2)+Math.pow(m[1]-list[k][1],2)+0.04); sx+=w*dv[k][0]; sy+=w*dv[k][1]; sw+=w; } return [sx/sw, sy/sw]; }
+  return { un:function(ll){ var m=P.to(ll), d=idw(D,m); return P.from([m[0]-sh[0]-d[0], m[1]-sh[1]-d[1]]); },
+           to:function(ll){ var m=P.to(ll), d=idw(T,m); return P.from([m[0]+sh[0]+d[0], m[1]+sh[1]+d[1]]); } };
 }
 function noteBar(msg){ var b=$('rp-q-hint'); b.textContent=msg; b.style.color='var(--gold-ink)'; b.style.fontWeight='700'; }
 function alertBar(msg){ var b=$('rp-q-hint'); b.textContent=msg; b.style.color='#b3261e'; setTimeout(function(){ b.style.color=''; },6000); }
