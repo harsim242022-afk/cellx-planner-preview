@@ -1273,6 +1273,10 @@ function detectRoof(G, seed, opt){
   // give back the corner and eave cells the opening shaved off
   var add=[]; for(k=0;k<N;k++) if(!comp[k] && raw[k]){ var ci3=k%W, cj3=(k-ci3)/W; for(var dj2=-1;dj2<=1;dj2++) for(var di2=-1;di2<=1;di2++){ var a3=ci3+di2,b3=cj3+dj2; if(a3>=0&&a3<W&&b3>=0&&b3<H&&comp[b3*W+a3]){ add.push(k); dj2=2; break; } } }
   add.forEach(function(c){ comp[c]=1; });
+  // address search with a LINZ outline: every raised part inside the outline is this house (garage or wing at another height, a link roof)
+  var FILL=!!(opt.clip && opt.fillClip), clipIn=null;
+  if(FILL){ clipIn=new Uint8Array(N); for(j=0;j<H;j++) for(i=0;i<W;i++){ k=j*W+i; if(inPoly([i,-j],opt.clip)) clipIn[k]=1; }
+    for(k=0;k<N;k++) if(raw[k] && clipIn[k] && !comp[k]) comp[k]=1; }
   // two houses joined by a carport, fence or garden wall: a stronger opening (5 x 5) splits them at the narrow neck.
   // If it leaves two or more house-sized pieces, keep the piece under the click and give each joined cell to its nearest piece.
   if(!opt.clip && opt.split===true){
@@ -1380,7 +1384,9 @@ function detectRoof(G, seed, opt){
   for(k=0;k<N;k++) if(roof[k] && rc[k]<0){ pi=pieces.length; var st=[k], sz=0; rc[k]=pi; while(st.length){ var c5=st.pop(); sz++; nbrs(c5).forEach(function(n5){ if(roof[n5]&&rc[n5]<0){ rc[n5]=pi; st.push(n5); } }); } pieces.push(sz); }
   var mainP=rc[best];
   if(mainP<0){ var bd7=1e9; for(k=0;k<N;k++) if(rc[k]>=0){ var d7=Math.hypot(X(k)-seed[0],Y(k)-seed[1]); if(d7<bd7){ bd7=d7; mainP=rc[k]; } } }
-  for(k=0;k<N;k++) if(roof[k] && rc[k]!==mainP){ roof[k]=0; lab[k]=-1; }
+  var keepP=pieces.map(function(){ return false; }); keepP[mainP]=true;
+  if(FILL){ var pin=pieces.map(function(){ return 0; }); for(k=0;k<N;k++) if(rc[k]>=0 && clipIn[k]) pin[rc[k]]++; pieces.forEach(function(sz,ix){ if(sz>=MINP && pin[ix]>=0.6*sz) keepP[ix]=true; }); }
+  for(k=0;k<N;k++) if(roof[k] && !keepP[rc[k]]){ roof[k]=0; lab[k]=-1; }
   var outside=new Uint8Array(N), st2=[];
   for(i=0;i<W;i++){ st2.push(i); st2.push((H-1)*W+i); } for(j=0;j<H;j++){ st2.push(j*W); st2.push(j*W+W-1); }
   while(st2.length){ var c6=st2.pop(); if(outside[c6]||roof[c6]) continue; outside[c6]=1; nbrs(c6).forEach(function(n6){ if(!outside[n6]&&!roof[n6]) st2.push(n6); }); }
@@ -1484,6 +1490,17 @@ function detectRoof(G, seed, opt){
   });
   var outline=[]; for(k=0;k<lines.length;k++){ var Pm=meet(lines[(k-1+lines.length)%lines.length],lines[k]); if(Pm) outline.push(Pm); }
   if(outline.length<3) return {err:'nooutline'};
+  if(FILL){ // the LINZ outline is the house: use it as the roof edge when the LiDAR has a roof over most of it
+    var nin=0, nr=0; for(k=0;k<N;k++) if(clipIn[k]){ nin++; if(raw[k]) nr++; }
+    var sa=function(P){ var s0=0; for(var a0=0;a0<P.length;a0++){ var b0=P[(a0+1)%P.length]; s0+=P[a0][0]*b0[1]-b0[0]*P[a0][1]; } return s0/2; };
+    var oa=Math.abs(sa(outline)), ca=Math.abs(sa(opt.clip));
+    if(nin>=30 && nr>=0.8*nin && oa<0.97*ca){ // only where the drawn roof is smaller than the outline: shrinking to a rough outline cost panels
+      var cl=opt.clip.map(function(p){ return [p[0],p[1]]; });
+      if(cl.length>3 && Math.hypot(cl[0][0]-cl[cl.length-1][0],cl[0][1]-cl[cl.length-1][1])<0.01) cl.pop();
+      var cl2=[]; for(var a1=0;a1<cl.length;a1++){ var P0=cl[(a1-1+cl.length)%cl.length], P1=cl[a1], P2=cl[(a1+1)%cl.length];
+        var cr=Math.abs((P1[0]-P0[0])*(P2[1]-P1[1])-(P1[1]-P0[1])*(P2[0]-P1[0])), ln=Math.hypot(P2[0]-P0[0],P2[1]-P0[1])||1; if(cr/ln>0.05) cl2.push(P1); }
+      if(cl2.length>=3){ if((sa(cl2)>0)!==(sa(outline)>0)) cl2.reverse(); outline=cl2; opt._filled=true; }
+    } }
   // 10. ridges, hips and valleys = where neighbouring planes meet
   var adj={};
   cells.forEach(function(c){ if(lab[c]<0) return; var ci=c%W, cj=(c-ci)/W;
@@ -1741,7 +1758,7 @@ function findRoof(ll,auto,info){
     if(secL){ var pa=0; for(var q8=0;q8<secL.length;q8++){ var u8=secL[q8], v8=secL[(q8+1)%secL.length]; pa+=u8[0]*v8[1]-v8[0]*u8[1]; } if(Math.abs(pa)/2>2500) secL=null; } // a road or a farm, not a house section
     var pclip= !clip ? secL : null;
     function shapeOf(r){ if(r.err) return {a:0,h:0}; var a=0,pe=0,o=r.outline,n=o.length; for(var i=0;i<n;i++){ var u=o[i],v=o[(i+1)%n]; a+=u[0]*v[1]-v[0]*u[1]; pe+=Math.hypot(v[0]-u[0],v[1]-u[1]); } a=Math.abs(a)/2; return {a:a,h:pe?2*a/pe:0}; }
-    var res=detectRoof(G,seed,clip?{seedR:6,clip:clip}:{seedR:auto?22:4,split:!auto}); // split joined houses only on a click, where we know which one is meant
+    var FC=window.__rpFill!==undefined?window.__rpFill:true, res=detectRoof(G,seed,clip?{seedR:6,clip:clip,fillClip:FC}:{seedR:auto?22:4,split:!auto}); // split joined houses only on a click, where we know which one is meant
     if(res.split || res.err){ // split from a joined neighbour: if that went wrong, or the whole thing is a tree row, go by the unsplit read
       var rN=detectRoof(G,seed,clip?{seedR:6,clip:clip,split:false}:{seedR:auto?22:4,split:false});
       if(res.err && !rN.err) res=rN; else if(!res.err && !rN.err) res.noise=Math.max(res.noise,rN.noise); }
@@ -1782,11 +1799,14 @@ function findRoof(ll,auto,info){
   if(LZ===3){ var pm=[0,0]; pre.forEach(function(q){ pm[0]+=q[0]/pre.length; pm[1]+=q[1]/pre.length; }); pre=pre.map(function(q){ return [q[0]-pm[0],q[1]-pm[1]]; }); }
     if(LZ) V=Mloc.map(function(p,k){ return toLL([p[0]+pre[k][0],p[1]+pre[k][1]]); });
     findBusy=true; $('rp-tapmsg').textContent='Lining the roof up with the photo…';
-    return (LZ===2 && clip ? Promise.resolve({s:[0,0],d:null,green:0,tex:0}) : photoShift(V,segs)).then(function(ps){
+    return (LZ===2 && clip ? Promise.resolve({s:[0,0],d:null,green:0,tex:0}) : photoShift(V,segs).then(function(ps){ if(ps && (window.__rpNoPs!==undefined?window.__rpNoPs:true)){ // no outline: raw LiDAR position beat the photo slide on 55 of 59 changed houses (vs LINZ outlines)
+       ps.s=[0,0]; ps.d=null; } return ps; })).then(function(ps){
     if(ps && LZ){ var d0=ps.d; ps.d=pre.map(function(q,k){ var dd=d0&&d0[k]||[0,0]; return [q[0]+dd[0],q[1]+dd[1]]; }); }
     if(findDone()) return;
     window.__rpPs={green:ps.green,tex:ps.tex};
     // leaves: mostly green AND rough-textured in the photo (green roofing is smooth), or green with a rough LiDAR surface
+    // address search with no LINZ outline: a vineyard, hedge or big tree can be taken as the roof (13 of 15 caught on the 390 no-outline test houses, no house refused)
+    if(auto && !clip && ps.green>0.75 && ps.tex>3.0 && !window.__rpNoAutoTree){ $('rp-tapmsg').textContent='Click the middle of your house. The planner maps the roof from the LINZ LiDAR height survey.'; $('rp-q-hint').textContent='At this address the photo shows trees or a hedge, not a roof. Click the middle of your house on the map, or use Draw it myself.'; return; }
     if(!auto && ((ps.green>0.85 && res.noise>0.2) || (ps.green>0.75 && ps.tex>3.0))){ $('rp-tapmsg').textContent='That looks like a tree, hedge or shade sail, not a roof. Click the middle of the house roof.'; return; }
     var sh=ps.s; if(sh[0]||sh[1]||ps.d) V=Mloc.map(function(p,k){ var dd=ps.d&&ps.d[k]||[0,0]; return nztmInv(E0+0.5+p[0]+sh[0]+dd[0], Ntop-0.5+p[1]+sh[1]+dd[1], ll); });
     if(pin){ map.removeLayer(pin); pin=null; }
