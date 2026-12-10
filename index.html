@@ -493,7 +493,7 @@ var showLens=false, faces=[], mode='max', pick={}, tappedOnce=false, drawing=nul
 // Pack panels onto one roof face for one edge alignment, panel orientation and extra angle.
 function packAt(f,al,orient,rot){
   var rr=f.roof&&roofs[f.roof], tw=trueWarp(rr); // a roof drawn onto a leaning photo: lay panels out on its true LiDAR shape
-  var P=proj(f.pts[0].lat,f.pts[0].lng), pts=f.pts.map(function(q){ return P.to(tw?tw.un(q):q); }), n=pts.length;
+  var P0=(tw && f.tpts && f.tref===f.pts ? f.tpts[0] : f.pts[0]), P=proj(P0.lat,P0.lng), pts=(tw && f.tpts && f.tref===f.pts ? f.tpts : f.pts.map(function(q){ return tw?tw.un(q):q; })).map(function(q){ return P.to(q); }), n=pts.length;
   var a=pts[al%n], b=pts[(al+1)%n], th=Math.atan2(b[1]-a[1],b[0]-a[0])+rot*Math.PI/180;
   var c=Math.cos(-th), s=Math.sin(-th), c2=Math.cos(th), s2=Math.sin(th);
   var R=pts.map(function(p){ return [p[0]*c-p[1]*s, p[0]*s+p[1]*c]; });
@@ -505,7 +505,7 @@ function packAt(f,al,orient,rot){
   if(slopeAlongY){ h*=cosP; gy*=cosP; } else { w*=cosP; gx*=cosP; }
   var cl=pts.map(function(_,e){ return f.kinds ? (CFG.clr[f.kinds[e]]||CFG.clr.edge) : CFG.clr.edge; }), sb=Math.min.apply(null,cl), minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9;
   // every ridge/hip line drawn on the roof is an obstacle too, even one that doesn't close a face
-  var OB=(f.obst||[]).map(function(sg){ var p=P.to(tw?tw.un(sg[0]):sg[0]), q=P.to(tw?tw.un(sg[1]):sg[1]); return [[p[0]*c-p[1]*s, p[0]*s+p[1]*c],[q[0]*c-q[1]*s, q[0]*s+q[1]*c]]; });
+  var OB=(tw && f.tobst && f.tobRef===f.obst ? f.tobst.map(function(sg){ return [sg[0],sg[1],1]; }) : (f.obst||[])).map(function(sg){ var p=P.to(sg[2]?sg[0]:tw?tw.un(sg[0]):sg[0]), q=P.to(sg[2]?sg[1]:tw?tw.un(sg[1]):sg[1]); return [[p[0]*c-p[1]*s, p[0]*s+p[1]*c],[q[0]*c-q[1]*s, q[0]*s+q[1]*c]]; });
   function segHitsRect(a,b,x0,y0,x1,y1){ var t0=0,t1=1,dx=b[0]-a[0],dy=b[1]-a[1],P4=[-dx,dx,-dy,dy],Q4=[a[0]-x0,x1-a[0],a[1]-y0,y1-a[1]];
     for(var m=0;m<4;m++){ if(P4[m]===0){ if(Q4[m]<0) return false; } else { var t=Q4[m]/P4[m]; if(P4[m]<0){ if(t>t1) return false; if(t>t0) t0=t; } else { if(t<t0) return false; if(t<t1) t1=t; } } } return true; }
   function clear(x0,y0,x1,y1){ // panel inside the face and far enough from every edge
@@ -865,9 +865,10 @@ function drawRoofLines(r){
   if(r.layer) map.removeLayer(r.layer);
   var tw0=trueWarp(r), sol;
   if(tw0){ // a roof slid onto the photo: work the faces out on the true LiDAR shape (so a slid line can't change them), then show them slid
-    var Vt=r.V.map(tw0.un), rt=Object.create(r); rt.V=Vt; sol=solveRoof(rt);
+    // true corners by corner number: two corners snapped onto the same spot must keep their own true places
+    var Pw=proj(r.V[0].lat,r.V[0].lng), shw=r.shift||[0,0], vOK=r.Vt && r.Vsnap && r.Vsnap.length===r.V.length && r.V.every(function(v,k){ return v===r.Vsnap[k]; }) && !(r.shift&&(r.shift[0]||r.shift[1])), Vt=r.V.map(function(v,k){ if(vOK && !window.__rpNoTp) return r.Vt[k]; var d=r.dv[k]; if(!d||window.__rpNoTp) return tw0.un(v); var m=Pw.to(v); return Pw.from([m[0]-shw[0]-d[0], m[1]-shw[1]-d[1]]); }), rt=Object.create(r); rt.V=Vt; sol=solveRoof(rt);
     var back=function(p){ for(var k=0;k<Vt.length;k++) if(Math.abs(Vt[k].lat-p.lat)<2e-7 && Math.abs(Vt[k].lng-p.lng)<2e-7) return r.V[k]; return tw0.to(p); };
-    sol.faces.forEach(function(fc){ fc.pts=fc.pts.map(back); if(fc.cen) fc.cen=back(fc.cen); });
+    sol.faces.forEach(function(fc){ fc.tpts=fc.pts; fc.pts=fc.pts.map(back); if(fc.cen) fc.cen=back(fc.cen); });
   } else sol=solveRoof(r);
   r.faces=[]; r.corners=r.outline.map(function(i){ return r.V[i]; }); r.dead=sol.dead;
   var P=proj(r.V[0].lat,r.V[0].lng);
@@ -879,6 +880,7 @@ function drawRoofLines(r){
     if(pv && pv.manual){ facing=pv.facing; sure=true; }
     var f=addFace(fc.pts,{align:0,facing:facing,pitch:pv?pv.pitch:r.pitch,roof:r.id,off:pv?pv.off:true,kinds:fc.kinds}); f.obst=r.lines.map(function(l){ return [r.V[l[0]],r.V[l[1]]]; }); // set before build, so no panel crosses a drawn line
     f.lineFace=true; f.obst=r.lines.map(function(l){ return [r.V[l[0]],r.V[l[1]]]; }); f.checked=sure; if(pv && pv.manual) f.manualFacing=true; if(pv && pv.mp) f.manualPitch=true; if(pv && pv.blocked){ f.blocked=pv.blocked; }
+    if(fc.tpts && !window.__rpNoTp){ f.tpts=fc.tpts; f.tref=f.pts; f.tobst=r.lines.map(function(l){ return [Vt[l[0]],Vt[l[1]]]; }); f.tobRef=f.obst; } // keep the exact true shape: mapping the shown face back is only approximate between corners
     build(f); r.faces.push(f);
   });
   if(r.faces.length===1 && !r.single && !r.faces[0].manualFacing){
@@ -1813,7 +1815,7 @@ function findRoof(ll,auto,info){
     var pit=res.planes.map(function(q){ return q.deg; }).sort(function(a,b){ return a-b; });
     var r={id:'R'+(++roofSeq), type:'custom', pitch:Math.max(1,Math.round(pit[pit.length>>1]||25)), faces:[], V:V, outline:outline, lines:lines, mode:'lines', hist:[], auto:true, shift:[sh[0],sh[1]], dv:ps.d||null};
     roofs[r.id]=r; track('roof'); track('autoroof');
-    r.autoPick=true; r.wasAuto=!!auto;
+    r.autoPick=true; r.wasAuto=!!auto; r.Vt=Mloc.map(function(p){ return nztmInv(E0+0.5+p[0], Ntop-0.5+p[1], ll); }); r.Vsnap=V.slice(); // true LiDAR corners, exact
     stopTap(); drawRoof(r); refresh();
     map.fitBounds(L.latLngBounds(r.outline.map(function(i){ return r.V[i]; })),{maxZoom:21,paddingTopLeft:[40,($('rp-start').offsetHeight||50)+46],paddingBottomRight:[40,64]});
     noteBar('Found your roof. Measuring each face from the LiDAR…');
@@ -1825,6 +1827,7 @@ function findRoof(ll,auto,info){
 // outline's edges, then each gutter corner that lands within 1.5 m of an outline corner (or 1 m of an edge) goes onto it.
 // Returns a move per roof point [dE,dN] in metres; the drawn roof is moved, panels and pitch keep the LiDAR shape (trueWarp).
 function alignToOutline(P,outline,Q){
+  var S2=window.__rpSnap2!==undefined?window.__rpSnap2:true; // 4,000-house test: 54 more roofs fit their outline, panels unchanged by it
   function near(p){ var best=null, bd=1e9; for(var k=0;k<Q.length;k++){ var a=Q[k], b=Q[(k+1)%Q.length], dx=b[0]-a[0], dy=b[1]-a[1], L=dx*dx+dy*dy||1, t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/L)), c=[a[0]+t*dx,a[1]+t*dy], d=Math.hypot(c[0]-p[0],c[1]-p[1]); if(d<bd){ bd=d; best=c; } } return [best,bd]; }
   var S=[]; for(var e=0;e<outline.length;e++){ var A=P[outline[e]], B=P[outline[(e+1)%outline.length]], L=Math.hypot(B[0]-A[0],B[1]-A[1]), m=Math.max(2,Math.floor(L/0.25)); for(var q=0;q<m;q++){ var t=q/m; S.push([A[0]+(B[0]-A[0])*t, A[1]+(B[1]-A[1])*t]); } }
   var cs=1, sn=0, tx=0, ty=0; // p -> R p + T
@@ -1843,8 +1846,11 @@ function alignToOutline(P,outline,Q){
   if(ang>12 || mv>3) return P.map(function(){ return [0,0]; });
   var D=P.map(function(p){ var q=tf(p); return [q[0]-p[0], q[1]-p[1]]; });
   outline.forEach(function(k){ var q=tf(P[k]), bv=null, bd=1.5; Q.forEach(function(c){ var d=Math.hypot(c[0]-q[0],c[1]-q[1]); if(d<bd){ bd=d; bv=c; } });
-    if(!bv){ var n=near(q); if(n[1]<1.0) bv=n[0]; }
+    if(!bv){ var n=near(q); if(n[1]<(S2 && !inPoly(q,Q) ? 2.0 : 1.0)) bv=n[0]; } // a corner sticking out past the outline: the LiDAR edge spreads ~1 m past the gutter
     if(bv) D[k]=[bv[0]-P[k][0], bv[1]-P[k][1]]; });
+  if(S2===2){ // move the inside junctions along with the corners around them, so hips and valleys still meet the corners
+    var on={}; outline.forEach(function(k){ on[k]=1; }); var I0=P.map(function(p){ var q=tf(p); return [q[0]-p[0], q[1]-p[1]]; });
+    P.forEach(function(p,k){ if(on[k]) return; var sw=0, rx=0, ry=0; outline.forEach(function(o){ var d2=Math.pow(Math.hypot(P[o][0]-p[0],P[o][1]-p[1]),2)+0.25, w=1/d2; sw+=w; rx+=w*(D[o][0]-I0[o][0]); ry+=w*(D[o][1]-I0[o][1]); }); if(sw) D[k]=[I0[k][0]+rx/sw, I0[k][1]+ry/sw]; }); }
   return D;
 }
 // Snap a found roof onto the photo it is drawn on. The LiDAR puts the roof where it really is, but an aerial photo
@@ -1929,7 +1935,7 @@ function photoShift(V, segs){
 }
 // how far a found roof has been moved to sit on the photo; LiDAR still measures at the true spot
 function lidarPts(f){
-  var r=f.roof&&roofs[f.roof], tw=trueWarp(r); if(tw) return f.pts.map(tw.un);
+  var r=f.roof&&roofs[f.roof], tw=trueWarp(r); if(tw) return f.tpts && f.tref===f.pts ? f.tpts : f.pts.map(tw.un);
   if(!r||!r.shift||(!r.shift[0]&&!r.shift[1])) return f.pts;
   var P=proj(f.pts[0].lat,f.pts[0].lng); return f.pts.map(function(p){ var m=P.to(p); return P.from([m[0]-r.shift[0],m[1]-r.shift[1]]); });
 }
